@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 mod hotkey;
 mod tray;
 mod icon;
+mod updater;
 
 const INPUT_ID: &str = "idea-input";
 const FULL_SIZE: Size = Size::new(720.0, 640.0);
@@ -123,6 +124,12 @@ enum Message {
     /// The pointer entered or left an idea card.
     CardHovered(String),
     CardUnhovered,
+    /// Asks GitHub for the latest release.
+    CheckUpdates,
+    /// The update check finished.
+    UpdatesChecked(updater::UpdateStatus),
+    /// Opens the release page in the browser.
+    OpenRelease(String),
 }
 
 /// Settings state: the persisted values plus whether the panel is open.
@@ -130,6 +137,7 @@ enum Message {
 struct SettingsState {
     show_settings: bool,
     values: Settings,
+    update: updater::UpdateStatus,
 }
 
 impl AppState {
@@ -168,6 +176,7 @@ impl AppState {
             settings: SettingsState {
                 show_settings: false,
                 values: data.settings,
+                update: updater::UpdateStatus::Idle,
             },
             decorations_actual: true,
         }
@@ -616,6 +625,23 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.hovered = None;
             Task::none()
         }
+        Message::CheckUpdates => {
+            state.settings.update = updater::UpdateStatus::Checking;
+            Task::perform(
+                async { updater::check() },
+                Message::UpdatesChecked,
+            )
+        }
+        Message::UpdatesChecked(status) => {
+            state.settings.update = status;
+            Task::none()
+        }
+        Message::OpenRelease(url) => {
+            if url.starts_with("https://github.com/") {
+                updater::open_in_browser(&url);
+            }
+            Task::none()
+        }
     }
 }
 
@@ -660,6 +686,8 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                 state.settings.values.compact_on_launch,
                 Message::SetCompactOnLaunch(!state.settings.values.compact_on_launch),
             ),
+            text("Updates").size(12).color(muted),
+            updates_section(state),
             text("Hotkeys").size(12).color(muted),
             text("Ctrl+T capture   Ctrl+Y list   Shift+Ctrl+T quick capture")
                 .size(11)
@@ -702,6 +730,56 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+/// Version line, update button, and the result of the last check.
+fn updates_section(state: &AppState) -> Element<'_, Message> {
+    let muted = Color::from_rgb(0.55, 0.56, 0.63);
+    let current = format!("RustyMind v{}", updater::CURRENT);
+
+    let mut items = column![].spacing(6).push(
+        row![
+            text(current).size(12).color(muted),
+            Space::new().width(Length::Fill),
+            match state.settings.update {
+                updater::UpdateStatus::Checking => button(text("Checking…").size(12)).padding(Padding::from([4, 12])),
+                _ => button(text("Check for updates").size(12))
+                    .on_press(Message::CheckUpdates)
+                    .padding(Padding::from([4, 12])),
+            },
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+
+    match &state.settings.update {
+        updater::UpdateStatus::Idle | updater::UpdateStatus::Checking => {}
+        updater::UpdateStatus::UpToDate => items = items.push(
+            text("You're running the latest version.").size(11).color(muted),
+        ),
+        updater::UpdateStatus::NoReleases => items = items.push(
+            text("No releases published yet.").size(11).color(muted),
+        ),
+        updater::UpdateStatus::Available { version, url } => {
+            items = items.push(
+                text(format!("Version {version} is available."))
+                    .size(11)
+                    .color(muted),
+            );
+            items = items.push(
+                button(text("Open release page").size(12))
+                    .on_press(Message::OpenRelease(url.clone()))
+                    .padding(Padding::from([4, 12])),
+            );
+        }
+        updater::UpdateStatus::Error(message) => items = items.push(
+            text(message.clone())
+                .size(11)
+                .color(Color::from_rgb(0.95, 0.45, 0.45)),
+        ),
+    }
+
+    items.into()
 }
 
 fn view(state: &AppState) -> Element<'_, Message> {
