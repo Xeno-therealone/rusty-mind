@@ -7,7 +7,7 @@ use iced::widget::{
 };
 use iced::window;
 use iced::{
-    alignment, animation, keyboard, window::Position, Alignment, Background,
+    animation, keyboard, window::Position, Alignment, Background,
     Border, Color, Element, Font, Length, Padding, Size, Subscription, Task,
     Theme,
 };
@@ -25,6 +25,10 @@ const COMPACT_SIZE: Size = Size::new(560.0, 150.0);
 
 /// How long the "Copied" hint and the new-idea highlight linger.
 const FEEDBACK_TIME: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Gap between the 1px nudge and the real resize, long enough for the OS to
+/// process the nudge as its own size change (about three frames).
+const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Idea {
@@ -66,6 +70,8 @@ struct AppState {
     settings: SettingsState,
     /// What the window's decorations are currently set to (iced can only toggle).
     decorations_actual: bool,
+    /// A resize waiting to land after its initial nudge: (due time, id, size).
+    pending_resize: Option<(iced::time::Instant, window::Id, Size)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +89,8 @@ struct StoredData {
 struct Settings {
     decorations: bool,
     compact_on_launch: bool,
+    /// Global hotkeys, in `hotkey::Hotkey::ALL` order.
+    hotkeys: hotkey::Bindings,
 }
 
 impl Default for Settings {
@@ -90,6 +98,7 @@ impl Default for Settings {
         Self {
             decorations: true,
             compact_on_launch: false,
+            hotkeys: hotkey::defaults(),
         }
     }
 }
@@ -121,6 +130,8 @@ enum Message {
     SetDecorations(bool),
     /// Starts in compact mode or not on next launch.
     SetCompactOnLaunch(bool),
+    /// Lands the real resize once the 1px nudge has been processed.
+    Settle(window::Id, Size),
     /// The pointer entered or left an idea card.
     CardHovered(String),
     CardUnhovered,
@@ -130,6 +141,12 @@ enum Message {
     UpdatesChecked(updater::UpdateStatus),
     /// Opens the release page in the browser.
     OpenRelease(String),
+    /// Starts listening for the next chord, to bind it to this hotkey.
+    BeginRebind(hotkey::Hotkey),
+    /// Abandons a capture and keeps the old chord.
+    CancelRebind,
+    /// Puts every global hotkey back to its default chord.
+    ResetHotkeys,
 }
 
 /// Settings state: the persisted values plus whether the panel is open.
@@ -138,6 +155,13 @@ struct SettingsState {
     show_settings: bool,
     values: Settings,
     update: updater::UpdateStatus,
+    /// The hotkey waiting for its new chord, while the panel says "Press keys…".
+    capturing: Option<hotkey::Hotkey>,
+    /// Why the last rebind was rejected, shown under the hotkey rows.
+    warning: Option<String>,
+    /// A chord just handed to Windows, to be confirmed once it registers:
+    /// (hotkey, previous chord, attempted chord, when to check).
+    rebind_check: Option<(hotkey::Hotkey, hotkey::KeyBind, hotkey::KeyBind, iced::time::Instant)>,
 }
 
 impl AppState {
@@ -177,8 +201,12 @@ impl AppState {
                 show_settings: false,
                 values: data.settings,
                 update: updater::UpdateStatus::Idle,
+                capturing: None,
+                warning: None,
+                rebind_check: None,
             },
             decorations_actual: true,
+            pending_resize: None,
         }
     }
 
@@ -196,6 +224,85 @@ impl AppState {
     fn set_decorations(&mut self, on: bool) {
         self.settings.values.decorations = on;
         self.save();
+    }
+
+    /// Index of a hotkey in `hotkey::Hotkey::ALL` order.
+    fn hotkey_index(hotkey: hotkey::Hotkey) -> Option<usize> {
+        hotkey::Hotkey::ALL.iter().position(|entry| *entry == hotkey)
+    }
+
+    /// Applies a new chord, unless another hotkey already owns it.
+    fn apply_bind(&mut self, hotkey: hotkey::Hotkey, bind: hotkey::KeyBind) {
+        let Some(index) = Self::hotkey_index(hotkey) else {
+            return;
+        };
+
+        if !bind.is_registerable() {
+            self.settings.warning =
+                Some("Use at least one modifier (Ctrl, Alt, Shift or Win).".into());
+            return;
+        }
+
+        let taken = hotkey::Hotkey::ALL
+            .iter()
+            .filter(|other| **other != hotkey)
+            .any(|other| self.settings.values.hotkeys[Self::hotkey_index(*other).unwrap_or(0)] == bind);
+
+        if taken {
+            self.settings.warning =
+                Some(format!("{bind} is already used by another shortcut."));
+            return;
+        }
+
+        let previous = self.settings.values.hotkeys[index].clone();
+        self.settings.warning = None;
+        self.settings.capturing = None;
+        self.settings.values.hotkeys[index] = bind.clone();
+        self.settings.rebind_check = Some((
+            hotkey,
+            previous,
+            bind,
+            self.now + std::time::Duration::from_millis(150),
+        ));
+        self.save();
+        hotkey::rebind(self.settings.values.hotkeys.clone());
+    }
+
+    /// After a rebind, Windows may still refuse a chord another app owns.
+    /// In that case the old chord comes back and the panel explains why.
+    fn settle_rebind(&mut self, now: iced::time::Instant) {
+        let Some((hotkey, previous, attempted, due)) = self.settings.rebind_check.clone() else {
+            return;
+        };
+
+        if now < due {
+            return;
+        }
+
+        self.settings.rebind_check = None;
+
+        if !hotkey::refused().contains(&hotkey.id()) {
+            return;
+        }
+
+        if let Some(index) = Self::hotkey_index(hotkey) {
+            self.settings.values.hotkeys[index] = previous.clone();
+            self.settings.warning = Some(format!(
+                "Windows would not hand out {attempted}; kept {previous}."
+            ));
+            self.save();
+            hotkey::rebind(self.settings.values.hotkeys.clone());
+        }
+    }
+
+    /// Puts every global hotkey back to its default chord.
+    fn reset_hotkeys(&mut self) {
+        self.settings.warning = None;
+        self.settings.capturing = None;
+        self.settings.rebind_check = None;
+        self.settings.values.hotkeys = hotkey::defaults();
+        self.save();
+        hotkey::rebind(self.settings.values.hotkeys.clone());
     }
 
     /// The window should be borderless when the capture box is open
@@ -332,6 +439,29 @@ impl AppState {
             return Task::none();
         };
 
+        // While a hotkey is being rebound, the very next chord is the answer.
+        if let Some(hotkey) = self.settings.capturing {
+            if key.as_ref() == keyboard::Key::Named(keyboard::key::Named::Escape) {
+                self.settings.capturing = None;
+                self.settings.warning = None;
+                return Task::none();
+            }
+
+            // Bare modifier presses only mean the chord is still being pressed.
+            if let Some(name) = key_name(key.as_ref()) {
+                let bind = hotkey::KeyBind::new(
+                    modifiers.control(),
+                    modifiers.alt(),
+                    modifiers.shift(),
+                    modifiers.logo(),
+                    &name,
+                );
+                self.apply_bind(hotkey, bind);
+            }
+
+            return Task::none();
+        }
+
         match key.as_ref() {
             keyboard::Key::Named(keyboard::key::Named::Escape) => {
                 if self.compact {
@@ -354,14 +484,72 @@ impl AppState {
                 };
                 Task::none()
             }
-            keyboard::Key::Character("f") if modifiers.control() => {
-                operation::focus_next()
-            }
-            keyboard::Key::Character("n") if modifiers.control() => {
-                operation::focus(INPUT_ID)
-            }
             _ => Task::none(),
         }
+    }
+}
+
+/// The name `hotkey::KeyBind` stores for a pressed key, or `None` when the
+/// press is a bare modifier that cannot end a chord.
+fn key_name(key: keyboard::Key<&str>) -> Option<String> {
+    use keyboard::key::Named;
+
+    match key {
+        keyboard::Key::Character(text) => {
+            let mut chars = text.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Some(c.to_ascii_uppercase().to_string()),
+                _ => None,
+            }
+        }
+        keyboard::Key::Named(named) => {
+            let name = match named {
+                Named::Space => "Space",
+                Named::Enter => "Enter",
+                Named::Tab => "Tab",
+                Named::Backspace => "Backspace",
+                Named::Delete => "Delete",
+                Named::Insert => "Insert",
+                Named::Home => "Home",
+                Named::End => "End",
+                Named::PageUp => "PageUp",
+                Named::PageDown => "PageDown",
+                Named::ArrowUp => "ArrowUp",
+                Named::ArrowDown => "ArrowDown",
+                Named::ArrowLeft => "ArrowLeft",
+                Named::ArrowRight => "ArrowRight",
+                Named::Pause => "Pause",
+                Named::PrintScreen => "PrintScreen",
+                Named::F1 => "F1",
+                Named::F2 => "F2",
+                Named::F3 => "F3",
+                Named::F4 => "F4",
+                Named::F5 => "F5",
+                Named::F6 => "F6",
+                Named::F7 => "F7",
+                Named::F8 => "F8",
+                Named::F9 => "F9",
+                Named::F10 => "F10",
+                Named::F11 => "F11",
+                Named::F12 => "F12",
+                Named::F13 => "F13",
+                Named::F14 => "F14",
+                Named::F15 => "F15",
+                Named::F16 => "F16",
+                Named::F17 => "F17",
+                Named::F18 => "F18",
+                Named::F19 => "F19",
+                Named::F20 => "F20",
+                Named::F21 => "F21",
+                Named::F22 => "F22",
+                Named::F23 => "F23",
+                Named::F24 => "F24",
+                _ => return None,
+            };
+
+            Some(name.to_string())
+        }
+        _ => None,
     }
 }
 
@@ -403,13 +591,20 @@ fn present(state: &mut AppState, compact: bool, focus_input: bool) -> Task<Messa
 }
 
 /// Switches the window between compact (capture box only) and full size.
+///
+/// The edge is stepped instead of jumped: a programmatic resize straight to
+/// the new size leaves the drawing surface laid out for the old window, while
+/// dragging the edge relayouts it correctly. A 1px nudge first, then the real
+/// size on the next frame, walks the same path a drag does.
 fn set_compact(id: window::Id, compact: bool, full_size: Size) -> Task<Message> {
     let size = if compact { COMPACT_SIZE } else { full_size };
+    let nudged = Size::new(size.width + 1.0, size.height + 1.0);
 
     Task::batch([
         window::set_min_size(id, if compact { None } else { Some(MIN_SIZE) }),
         window::set_resizable(id, !compact),
-        window::resize(id, size),
+        window::resize(id, nudged),
+        Task::done(Message::Settle(id, size)),
     ])
 }
 
@@ -439,7 +634,40 @@ fn now_seconds() -> u64 {
 }
 
 fn data_path() -> Option<std::path::PathBuf> {
+    dirs::data_local_dir().map(|base| {
+        base.join("XenoWorx").join("RustyMind").join("ideas.json")
+    })
+}
+
+/// The file earlier versions wrote to the user's home directory.
+fn legacy_data_path() -> Option<std::path::PathBuf> {
     dirs::home_dir().map(|home| home.join(".rusty-mind-ideas.json"))
+}
+
+/// Moves a pre-installer data file into the new location once, so an upgrade
+/// keeps the user's ideas and settings.
+fn migrate_legacy_data(target: &std::path::Path) {
+    if target.exists() {
+        return;
+    }
+
+    let Some(legacy) = legacy_data_path() else {
+        return;
+    };
+
+    let Some(parent) = target.parent() else {
+        return;
+    };
+
+    if !legacy.exists() || std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+
+    if std::fs::rename(&legacy, target).is_err() {
+        // A cross-volume move cannot rename; copy instead and leave the
+        // original in place rather than risk losing it.
+        let _ = std::fs::copy(&legacy, target);
+    }
 }
 
 fn load_data() -> StoredData {
@@ -452,6 +680,8 @@ fn load_data() -> StoredData {
     let Some(path) = data_path() else {
         return empty();
     };
+
+    migrate_legacy_data(&path);
 
     let Ok(content) = std::fs::read_to_string(&path) else {
         return empty();
@@ -535,11 +765,6 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             }
         }
         Message::KeyPressed(event) => return state.handle_key(event),
-        Message::Hotkey(hotkey::Hotkey::Capture) => {
-            state.compact = false;
-            state.play_reveal();
-            present(state, false, true)
-        }
         Message::Hotkey(hotkey::Hotkey::List) => {
             state.compact = false;
             state.play_reveal();
@@ -549,6 +774,20 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.compact = true;
             state.play_reveal();
             present(state, true, true)
+        }
+        Message::BeginRebind(hotkey) => {
+            state.settings.capturing = Some(hotkey);
+            state.settings.warning = None;
+            Task::none()
+        }
+        Message::CancelRebind => {
+            state.settings.capturing = None;
+            state.settings.warning = None;
+            Task::none()
+        }
+        Message::ResetHotkeys => {
+            state.reset_hotkeys();
+            Task::none()
         }
         Message::QuickCapture => {
             state.compact = true;
@@ -563,6 +802,7 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Tick(now) => {
             state.now = now;
             state.track_cards(now);
+            state.settle_rebind(now);
 
             if let Some(at) = state.copied_at {
                 if now.saturating_duration_since(at) >= FEEDBACK_TIME {
@@ -576,6 +816,19 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     state.last_added = None;
                 }
             }
+
+            if let Some((due, id, size)) = state.pending_resize {
+                if now >= due {
+                    state.pending_resize = None;
+                    return window::resize(id, size);
+                }
+            }
+
+            Task::none()
+        }
+        Message::Settle(id, size) => {
+            state.pending_resize =
+                Some((state.now + SETTLE_DELAY, id, size));
 
             Task::none()
         }
@@ -591,6 +844,10 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 }
                 tray::TrayAction::ShowTrash => {
                     state.tab = Tab::Trash;
+                    present(state, false, false)
+                }
+                tray::TrayAction::Settings => {
+                    state.settings.show_settings = true;
                     present(state, false, false)
                 }
                 tray::TrayAction::Quit => iced::exit(),
@@ -689,9 +946,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
             text("Updates").size(12).color(muted),
             updates_section(state),
             text("Hotkeys").size(12).color(muted),
-            text("Ctrl+T capture   Ctrl+Y list   Shift+Ctrl+T quick capture")
-                .size(11)
-                .color(muted),
+            hotkeys_section(state),
         ]
         .spacing(14)
         .padding(18),
@@ -730,6 +985,68 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+/// One row per global hotkey, each showing its chord and capturing a new one,
+/// plus a reset button and any warning from the last rejected change.
+fn hotkeys_section(state: &AppState) -> Element<'_, Message> {
+    let muted = Color::from_rgb(0.55, 0.56, 0.63);
+    let mut items = column![].spacing(6);
+
+    for (index, hotkey) in hotkey::Hotkey::ALL.iter().enumerate() {
+        let bind = &state.settings.values.hotkeys[index];
+        let capturing = state.settings.capturing == Some(*hotkey);
+        let shown = if capturing {
+            "Press keys…".to_string()
+        } else {
+            bind.to_string()
+        };
+
+        items = items.push(
+            row![
+                text(hotkey.label()).size(13),
+                Space::new().width(Length::Fill),
+                button(text(shown).size(12))
+                    .on_press(if capturing {
+                        Message::CancelRebind
+                    } else {
+                        Message::BeginRebind(*hotkey)
+                    })
+                    .padding(Padding::from([4, 12]))
+                    .style(move |theme, status| {
+                        if capturing {
+                            button::primary(theme, status)
+                        } else {
+                            button::secondary(theme, status)
+                        }
+                    }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    items = items.push(
+        row![
+            text("Esc to cancel").size(11).color(muted),
+            Space::new().width(Length::Fill),
+            button(text("Reset to defaults").size(12))
+                .on_press(Message::ResetHotkeys)
+                .padding(Padding::from([4, 12])),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+
+    if let Some(warning) = &state.settings.warning {
+        items = items.push(
+            text(warning.clone())
+                .size(11)
+                .color(Color::from_rgb(0.95, 0.55, 0.45)),
+        );
+    }
+
+    items.into()
 }
 
 /// Version line, update button, and the result of the last check.
@@ -958,7 +1275,7 @@ fn view(state: &AppState) -> Element<'_, Message> {
     ]
     .align_y(Alignment::Center);
 
-    let mut page = column![
+    let page = column![
         row![
             text("RustyMind")
                 .size(28)
@@ -984,14 +1301,6 @@ fn view(state: &AppState) -> Element<'_, Message> {
     .padding(20)
     .width(Length::Fill)
     .height(Length::Fill);
-
-    page = page.push(
-        text("Enter: add   Esc: hide   Ctrl+F: search   Ctrl+N: new idea   Tab: switch list   Shift+Ctrl+T: quick capture")
-            .size(11)
-            .color(Color::from_rgb(0.45, 0.46, 0.53))
-            .width(Length::Fill)
-            .align_x(alignment::Horizontal::Center),
-    );
 
     let page = container(page)
         .width(Length::Fill)
@@ -1218,12 +1527,12 @@ fn scrollable_style(
     scrollable::default(theme, status)
 }
 
-fn subscription(_state: &AppState) -> Subscription<Message> {
+fn subscription(state: &AppState) -> Subscription<Message> {
     // Always request frames so the animation loop keeps ticking,
     // the reveal fade progresses, and state.now stays current.
     Subscription::batch([
         iced::event::listen_with(keyboard_message),
-        hotkey::listen().map(Message::Hotkey),
+        hotkey::listen(state.settings.values.hotkeys.clone()).map(Message::Hotkey),
         tray::listen().map(Message::TrayAction),
         window::close_requests().map(Message::CloseRequested),
         window::frames().map(Message::Tick),

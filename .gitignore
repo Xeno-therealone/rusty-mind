@@ -2,3 +2,5 @@
 iced_demo
 test_iced/
 *.pdb
+
+/dist

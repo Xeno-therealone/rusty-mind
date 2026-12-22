@@ -27,7 +27,8 @@ const TRAY_CALLBACK: u32 = WM_APP + 1;
 const MENU_OPEN: usize = 100;
 const MENU_IDEAS: usize = 101;
 const MENU_TRASH: usize = 102;
-const MENU_QUIT: usize = 103;
+const MENU_SETTINGS: usize = 103;
+const MENU_QUIT: usize = 104;
 
 /// What the user picked in the tray.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +36,7 @@ pub enum TrayAction {
     Open,
     ShowIdeas,
     ShowTrash,
+    Settings,
     Quit,
 }
 
@@ -73,7 +75,7 @@ fn run_tray_thread(ready: std_mpsc::Sender<()>) {
 
         let class_name: Vec<u16> = "RustyMindTray\0".encode_utf16().collect();
         let window_name: Vec<u16> = "RustyMind\0".encode_utf16().collect();
-        let tooltip: Vec<u16> = "RustyMind - Ctrl+T to capture an idea\0"
+        let tooltip: Vec<u16> = "RustyMind\0"
             .encode_utf16()
             .collect();
 
@@ -162,12 +164,15 @@ unsafe fn show_menu(hwnd: HWND) {
     let open: Vec<u16> = "Open RustyMind\0".encode_utf16().collect();
     let ideas: Vec<u16> = "Ideas\0".encode_utf16().collect();
     let trash: Vec<u16> = "Trash\0".encode_utf16().collect();
+    let settings: Vec<u16> = "Settings\0".encode_utf16().collect();
     let quit: Vec<u16> = "Quit\0".encode_utf16().collect();
 
     AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, MENU_IDEAS, ideas.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_TRASH, trash.as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
 
@@ -193,6 +198,7 @@ unsafe fn show_menu(hwnd: HWND) {
         MENU_OPEN => Some(TrayAction::Open),
         MENU_IDEAS => Some(TrayAction::ShowIdeas),
         MENU_TRASH => Some(TrayAction::ShowTrash),
+        MENU_SETTINGS => Some(TrayAction::Settings),
         MENU_QUIT => Some(TrayAction::Quit),
         _ => None,
     };

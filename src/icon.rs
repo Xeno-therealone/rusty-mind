@@ -85,12 +85,23 @@ mod win {
         let (width, height) = (*width as i32, *height as i32);
         let mut pixels = Vec::with_capacity(size as usize * size as usize * 4);
 
+        // A 32-bpp DIB stores BGRA, and the shell treats icon bitmaps as
+        // premultiplied, so swap red and blue and scale by alpha.
         for y in 0..size {
             for x in 0..size {
                 let sx = x * width / size;
                 let sy = y * height / size;
                 let index = ((sy * width + sx) * 4) as usize;
-                pixels.extend_from_slice(&rgba[index..index + 4]);
+                let alpha = rgba[index + 3] as u32;
+                let scale = |value: u8| {
+                    ((value as u32 * alpha + 127) / 255) as u8
+                };
+                pixels.extend_from_slice(&[
+                    scale(rgba[index + 2]),
+                    scale(rgba[index + 1]),
+                    scale(rgba[index]),
+                    alpha as u8,
+                ]);
             }
         }
 
