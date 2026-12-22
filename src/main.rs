@@ -74,6 +74,23 @@ struct AppState {
     decorations_actual: bool,
     /// A resize waiting to land after its initial nudge: (due time, id, size).
     pending_resize: Option<(iced::time::Instant, window::Id, Size)>,
+    /// The list window, once this program has opened one.
+    list_window: Option<window::Id>,
+    /// The capture box, when the separate-windows setting is on.
+    capture_window: Option<window::Id>,
+    /// What the capture window's decorations are currently set to.
+    capture_decorations: bool,
+    /// The view that will show itself next, so windows opened afterwards
+    /// can agree with the state.
+    visible_view: View,
+}
+
+/// The two windows the app can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum View {
+    #[default]
+    List,
+    Capture,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +108,9 @@ struct StoredData {
 struct Settings {
     decorations: bool,
     compact_on_launch: bool,
+    /// Shows the capture box as its own window instead of resizing the list
+    /// window into it. Off keeps the original single-window behaviour.
+    split_windows: bool,
     /// Global hotkeys, in `hotkey::Hotkey::ALL` order.
     hotkeys: hotkey::Bindings,
 }
@@ -100,6 +120,7 @@ impl Default for Settings {
         Self {
             decorations: true,
             compact_on_launch: false,
+            split_windows: false,
             hotkeys: hotkey::defaults(),
         }
     }
@@ -156,6 +177,10 @@ enum Message {
     /// Another copy of the app was launched and wants this window.
     #[cfg(windows)]
     Activated,
+    /// A window finished opening.
+    WindowOpened(window::Id, View),
+    /// Separates the views into their own windows, or merges them back.
+    SetSplitWindows(bool),
 }
 
 /// Settings state: the persisted values plus whether the panel is open.
@@ -208,7 +233,7 @@ impl AppState {
             now: iced::time::Instant::now(),
             settings: SettingsState {
                 show_settings: false,
-                values: data.settings,
+                values: data.settings.clone(),
                 update: updater::UpdateStatus::Idle,
                 capturing: None,
                 warning: None,
@@ -216,6 +241,14 @@ impl AppState {
             },
             decorations_actual: true,
             pending_resize: None,
+            list_window: None,
+            capture_window: None,
+            capture_decorations: true,
+            visible_view: if data.settings.compact_on_launch {
+                View::Capture
+            } else {
+                View::List
+            },
         }
     }
 
@@ -323,6 +356,11 @@ impl AppState {
     /// Records the borderless state and reports whether the window must be
     /// toggled to reach it. iced can only toggle decorations, so we remember
     /// what we last applied and toggle only on a mismatch.
+    /// The separate-windows mode is on, with a second window actually open.
+    fn split(&self) -> bool {
+        self.settings.values.split_windows && self.capture_window.is_some()
+    }
+
     fn sync_decorations(&mut self) -> bool {
         let borderless = self.wants_borderless();
         let toggle = borderless == self.decorations_actual;
@@ -475,7 +513,7 @@ impl AppState {
             keyboard::Key::Named(keyboard::key::Named::Escape) => {
                 if self.compact {
                     self.new_idea.clear();
-                    window::latest().and_then(|id| hide_window(id))
+                    hide_active(self)
                 } else if !self.search.is_empty() {
                     self.search.clear();
                     Task::none()
@@ -483,7 +521,7 @@ impl AppState {
                     self.new_idea.clear();
                     Task::none()
                 } else {
-                    window::latest().and_then(|id| hide_window(id))
+                    hide_active(self)
                 }
             }
             keyboard::Key::Named(keyboard::key::Named::Tab) => {
@@ -578,6 +616,10 @@ fn show_window(id: window::Id) -> Task<Message> {
 /// Resizes the window, shows it in front, and applies the borderless
 /// state that matches the current mode and settings.
 fn present(state: &mut AppState, compact: bool, focus_input: bool) -> Task<Message> {
+    if state.split() {
+        return present_split(state, compact, focus_input);
+    }
+
     let full_size = state.full_size;
     let toggle_decorations = state.sync_decorations();
 
@@ -597,6 +639,68 @@ fn present(state: &mut AppState, compact: bool, focus_input: bool) -> Task<Messa
             },
         ])
     })
+}
+
+/// Shows whichever of the two windows belongs to the requested view and hides
+/// the other. Neither window is ever resized, so the list keeps the size the
+/// user gave it.
+fn present_split(state: &mut AppState, compact: bool, focus_input: bool) -> Task<Message> {
+    let Some(list) = state.list_window else {
+        return Task::none();
+    };
+    let Some(capture) = state.capture_window else {
+        return Task::none();
+    };
+
+    let input = if focus_input {
+        operation::focus(INPUT_ID)
+    } else {
+        Task::none()
+    };
+
+    if compact {
+        state.visible_view = View::Capture;
+
+        Task::batch([
+            hide_window(list),
+            show_window(capture),
+            input,
+        ])
+    } else {
+        state.visible_view = View::List;
+
+        let toggle = state.sync_decorations();
+
+        Task::batch([
+            hide_window(capture),
+            show_window(list),
+            if toggle {
+                window::toggle_decorations(list)
+            } else {
+                Task::none()
+            },
+            input,
+        ])
+    }
+}
+
+/// Hides whatever is on screen, leaving only the tray icon.
+fn hide_active(state: &AppState) -> Task<Message> {
+    if state.split() {
+        let mut work = Vec::new();
+
+        if let Some(id) = state.list_window {
+            work.push(hide_window(id));
+        }
+
+        if let Some(id) = state.capture_window {
+            work.push(hide_window(id));
+        }
+
+        Task::batch(work)
+    } else {
+        window::latest().and_then(|id| hide_window(id))
+    }
 }
 
 /// Switches the window between compact (capture box only) and full size.
@@ -729,7 +833,7 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
 
             // In the capture box, adding an idea finishes the job: hide again.
             if had_text && state.compact {
-                window::latest().and_then(|id| hide_window(id))
+                hide_active(state)
             } else {
                 Task::none()
             }
@@ -868,25 +972,137 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             }
         }
         // The window button only hides the app; quit from the tray menu.
-        Message::CloseRequested(id) => hide_window(id),
+        Message::CloseRequested(id) => {
+            if state.split() && Some(id) == state.capture_window {
+                state.new_idea.clear();
+                return Task::batch([
+                    hide_window(id),
+                    state.list_window.map(hide_window).unwrap_or_else(Task::none),
+                ]);
+            }
+
+            hide_active(state)
+        }
         Message::ToggleSettings => {
             state.settings.show_settings = !state.settings.show_settings;
             Task::none()
         }
         Message::SetDecorations(on) => {
             state.set_decorations(on);
-            let toggle = state.sync_decorations();
 
-            if toggle {
-                window::latest().and_then(window::toggle_decorations)
+            if state.split() {
+                state.capture_decorations = state.settings.values.decorations;
+
+                let mut work = Vec::new();
+
+                if let Some(id) = state.capture_window {
+                    work.push(window::toggle_decorations(id));
+                }
+
+                if let Some(id) = state.list_window {
+                    let toggle = state.sync_decorations();
+
+                    if toggle {
+                        work.push(window::toggle_decorations(id));
+                    }
+                }
+
+                Task::batch(work)
             } else {
-                Task::none()
+                let toggle = state.sync_decorations();
+
+                if toggle {
+                    window::latest().and_then(window::toggle_decorations)
+                } else {
+                    Task::none()
+                }
             }
         }
         Message::SetCompactOnLaunch(on) => {
             state.settings.values.compact_on_launch = on;
             state.save();
             Task::none()
+        }
+        Message::SetSplitWindows(on) => {
+            state.settings.values.split_windows = on;
+            state.save();
+
+            if !on {
+                if let Some(id) = state.capture_window.take() {
+                    state.visible_view = View::List;
+
+                    let mut work = vec![window::close(id)];
+
+                    if let Some(list) = state.list_window {
+                        work.push(show_window(list));
+
+                        if state.sync_decorations() {
+                            work.push(window::toggle_decorations(list));
+                        }
+                    }
+
+                    return Task::batch(work);
+                }
+
+                return Task::none();
+            }
+
+            let settings = window::Settings {
+                size: COMPACT_SIZE,
+                position: window::Position::Centered,
+                resizable: false,
+                decorations: state.settings.values.decorations,
+                exit_on_close_request: false,
+                icon: icon::window_icon(),
+                visible: false,
+                ..window::Settings::default()
+            };
+
+            let (id, open) = window::open(settings);
+
+            state.capture_window = Some(id);
+            state.capture_decorations = state.settings.values.decorations;
+
+            let reveal = matches!(state.visible_view, View::Capture);
+
+            open.discard().chain(Task::done(Message::WindowOpened(id, View::Capture)))
+                .chain(if reveal {
+                    present(state, true, true)
+                } else {
+                    Task::none()
+                })
+        }
+        Message::WindowOpened(id, View::List) => {
+            state.list_window = Some(id);
+
+            let toggle = state.sync_decorations();
+
+            let mut work = Vec::new();
+
+            if state.split() && state.visible_view == View::Capture {
+                work.push(hide_window(id));
+            }
+
+            if toggle {
+                work.push(window::toggle_decorations(id));
+            }
+
+            Task::batch(work)
+        }
+        Message::WindowOpened(id, View::Capture) => {
+            state.capture_window = Some(id);
+
+            let mut work = Vec::new();
+
+            if state.settings.values.compact_on_launch {
+                if let Some(list) = state.list_window {
+                    work.push(hide_window(list));
+                }
+            } else {
+                work.push(hide_window(id));
+            }
+
+            Task::batch(work)
         }
         Message::CardHovered(id) => {
             state.hovered = Some(id);
@@ -997,6 +1213,11 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                 "Start minimized to tray",
                 state.settings.values.compact_on_launch,
                 Message::SetCompactOnLaunch(!state.settings.values.compact_on_launch),
+            ),
+            toggle(
+                "Separate capture window",
+                state.settings.values.split_windows,
+                Message::SetSplitWindows(!state.settings.values.split_windows),
             ),
             text("Updates").size(12).color(muted),
             updates_section(state),
@@ -1184,12 +1405,17 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
     items.into()
 }
 
-fn view(state: &AppState) -> Element<'_, Message> {
+fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
     let now = now_seconds();
     // Fades the contents in when the window pops up.
     let reveal = state
         .revealed
         .interpolate(0.0_f32, 1.0_f32, state.now);
+
+    // The separate capture window only ever draws the capture box.
+    if Some(window) == state.capture_window {
+        return compact_view(state, reveal);
+    }
 
     if state.compact {
         return compact_view(state, reveal);
@@ -1649,33 +1875,55 @@ fn keyboard_message(
     }
 }
 
-/// Applies the saved window settings as soon as the window exists.
+/// Opens the list window, since a daemon starts with none, then applies the
+/// saved window state to it.
 fn boot() -> (AppState, Task<Message>) {
     let mut state = AppState::load();
-    let compact = state.compact;
     let toggle = state.sync_decorations();
-    let full_size = state.full_size;
 
-    let task = if compact || toggle {
-        window::latest().and_then(move |id| {
-            Task::batch([
-                if compact {
-                    set_compact(id, true, full_size)
-                } else {
-                    Task::none()
-                },
-                if toggle {
-                    window::toggle_decorations(id)
-                } else {
-                    Task::none()
-                },
-            ])
-        })
-    } else {
-        Task::none()
+    let mut settings = window::Settings {
+        size: FULL_SIZE,
+        min_size: Some(MIN_SIZE),
+        position: Position::Centered,
+        exit_on_close_request: false,
+        icon: icon::window_icon(),
+        visible: !state.settings.values.compact_on_launch,
+        decorations: !toggle,
+        ..window::Settings::default()
     };
 
-    (state, task)
+    if !state.settings.values.compact_on_launch {
+        // The capture window takes the small size for itself.
+        settings.size = state.full_size;
+    }
+
+    let (id, open) = window::open(settings);
+    state.list_window = Some(id);
+
+    let mut work = vec![open.discard()];
+
+    if state.settings.values.split_windows {
+        let capture = window::Settings {
+            size: COMPACT_SIZE,
+            position: Position::Centered,
+            resizable: false,
+            decorations: state.settings.values.decorations,
+            exit_on_close_request: false,
+            icon: icon::window_icon(),
+            visible: false,
+            ..window::Settings::default()
+        };
+
+        let (capture_id, open_capture) = window::open(capture);
+        state.capture_window = Some(capture_id);
+        work.push(open_capture.discard());
+    }
+
+    if state.settings.values.compact_on_launch && !state.split() {
+        work.push(set_compact(id, true, state.full_size));
+    }
+
+    (state, Task::batch(work))
 }
 
 fn main() -> iced::Result {
@@ -1685,18 +1933,9 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    iced::application(boot, update, view)
+    iced::daemon(boot, update, view)
         .title("RustyMind")
         .subscription(subscription)
-        .theme(|_: &AppState| Theme::TokyoNightStorm)
-        .window(window::Settings {
-            size: FULL_SIZE,
-            min_size: Some(MIN_SIZE),
-            position: Position::Centered,
-            exit_on_close_request: false,
-            icon: icon::window_icon(),
-            ..window::Settings::default()
-        })
-        .centered()
+        .theme(|_: &AppState, _: window::Id| Theme::TokyoNightStorm)
         .run()
 }
