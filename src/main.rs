@@ -17,6 +17,8 @@ mod hotkey;
 mod tray;
 mod icon;
 mod updater;
+#[cfg(windows)]
+mod single;
 
 const INPUT_ID: &str = "idea-input";
 const FULL_SIZE: Size = Size::new(720.0, 640.0);
@@ -151,6 +153,9 @@ enum Message {
     CancelRebind,
     /// Puts every global hotkey back to its default chord.
     ResetHotkeys,
+    /// Another copy of the app was launched and wants this window.
+    #[cfg(windows)]
+    Activated,
 }
 
 /// Settings state: the persisted values plus whether the panel is open.
@@ -940,6 +945,15 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.settings.update = updater::UpdateStatus::Error(message);
             Task::none()
         }
+        // Another launch asked for the app: leave quick capture, show the
+        // full list, and come to the front.
+        #[cfg(windows)]
+        Message::Activated => {
+            state.settings.show_settings = false;
+            state.compact = false;
+            state.play_reveal();
+            present(state, false, false)
+        }
     }
 }
 
@@ -1601,10 +1615,22 @@ fn scrollable_style(
 fn subscription(state: &AppState) -> Subscription<Message> {
     // Always request frames so the animation loop keeps ticking,
     // the reveal fade progresses, and state.now stays current.
+    let activations = {
+        #[cfg(windows)]
+        {
+            single::listen().map(|_| Message::Activated)
+        }
+        #[cfg(not(windows))]
+        {
+            Subscription::none()
+        }
+    };
+
     Subscription::batch([
         iced::event::listen_with(keyboard_message),
         hotkey::listen(state.settings.values.hotkeys.clone()).map(Message::Hotkey),
         tray::listen().map(Message::TrayAction),
+        activations,
         window::close_requests().map(Message::CloseRequested),
         window::frames().map(Message::Tick),
     ])
@@ -1653,6 +1679,12 @@ fn boot() -> (AppState, Task<Message>) {
 }
 
 fn main() -> iced::Result {
+    // A second launch just asks the running copy to come forward.
+    #[cfg(windows)]
+    if !single::claim() {
+        return Ok(());
+    }
+
     iced::application(boot, update, view)
         .title("RustyMind")
         .subscription(subscription)
