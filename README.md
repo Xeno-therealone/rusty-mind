@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/icon-256.png" width="128" height="128" alt="RustyMind icon">
+</p>
+
 # RustyMind
 
 **Write down the idea before it's gone.**
