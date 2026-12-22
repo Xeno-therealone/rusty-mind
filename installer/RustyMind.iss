@@ -51,7 +51,9 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Launch RustyMind"; Flags: nowait postinstall skipifsilent
+; No skipifsilent: an in-app update runs the installer silently and relies on
+; this line to bring RustyMind back up on the new version.
+Filename: "{app}\{#AppExe}"; Description: "Launch RustyMind"; Flags: nowait postinstall
 
 ; Ideas live in the user's %LOCALAPPDATA%\XenoWorx\RustyMind and are
 ; deliberately left alone by the uninstaller.

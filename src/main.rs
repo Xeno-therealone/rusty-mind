@@ -141,6 +141,10 @@ enum Message {
     UpdatesChecked(updater::UpdateStatus),
     /// Opens the release page in the browser.
     OpenRelease(String),
+    /// Downloads the release's installer and runs it.
+    InstallUpdate(updater::Download),
+    /// The installer was downloaded, or the download failed.
+    UpdatePrepared(Result<std::path::PathBuf, String>),
     /// Starts listening for the next chord, to bind it to this hotkey.
     BeginRebind(hotkey::Hotkey),
     /// Abandons a capture and keeps the old chord.
@@ -904,6 +908,38 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::InstallUpdate(installer) => {
+            state.settings.update = updater::UpdateStatus::Downloading {
+                version: installer.version.clone(),
+            };
+
+            Task::perform(
+                async move {
+                    let dir = dirs::cache_dir()
+                        .unwrap_or_else(std::env::temp_dir)
+                        .join("RustyMind")
+                        .join("updates");
+
+                    updater::download(&installer, &dir)
+                },
+                |result| Message::UpdatePrepared(result.map_err(|err| err.to_string())),
+            )
+        }
+        Message::UpdatePrepared(Ok(path)) => {
+            if let Err(message) = updater::run_installer(&path) {
+                state.settings.update = updater::UpdateStatus::Error(format!(
+                    "{message} The installer is saved at {}.",
+                    path.display()
+                ));
+                return Task::none();
+            }
+
+            iced::exit()
+        }
+        Message::UpdatePrepared(Err(message)) => {
+            state.settings.update = updater::UpdateStatus::Error(message);
+            Task::none()
+        }
     }
 }
 
@@ -1082,16 +1118,46 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
         updater::UpdateStatus::NoReleases => items = items.push(
             text("No releases published yet.").size(11).color(muted),
         ),
-        updater::UpdateStatus::Available { version, url } => {
+        updater::UpdateStatus::Available {
+            version,
+            page,
+            download,
+        } => {
             items = items.push(
                 text(format!("Version {version} is available."))
                     .size(11)
                     .color(muted),
             );
+
+            items = items.push(match download {
+                Some(installer) => row![
+                    button(text("Download and install").size(12))
+                        .on_press(Message::InstallUpdate(installer.clone()))
+                        .padding(Padding::from([4, 12])),
+                    button(text("Release notes").size(12))
+                        .on_press(Message::OpenRelease(page.clone()))
+                        .padding(Padding::from([4, 12]))
+                        .style(button::text),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                None => row![
+                    text("This release has no installer attached.")
+                        .size(11)
+                        .color(muted),
+                    button(text("Release page").size(12))
+                        .on_press(Message::OpenRelease(page.clone()))
+                        .padding(Padding::from([4, 12])),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            });
+        }
+        updater::UpdateStatus::Downloading { version } => {
             items = items.push(
-                button(text("Open release page").size(12))
-                    .on_press(Message::OpenRelease(url.clone()))
-                    .padding(Padding::from([4, 12])),
+                text(format!("Downloading version {version}…"))
+                    .size(11)
+                    .color(muted),
             );
         }
         updater::UpdateStatus::Error(message) => items = items.push(
