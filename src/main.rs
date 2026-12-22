@@ -704,6 +704,11 @@ fn save_data(data: &StoredData) -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other("no home directory"))?;
     let json = serde_json::to_string(data)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
     std::fs::write(path, json)
 }
 

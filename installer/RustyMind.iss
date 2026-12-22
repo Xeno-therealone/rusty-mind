@@ -1,11 +1,13 @@
 ; Inno Setup script for RustyMind.
-; Build with: ISCC.exe /DAppVersion=0.1.0 RustyMind.iss
-
-#ifndef AppVersion
-  #define AppVersion "0.1.0"
-#endif
+; Build with: ISCC.exe RustyMind.iss
 
 #define AppName "RustyMind"
+
+; Read the version straight off the built exe, so the setup program can never
+; drift from the application it installs.
+#define ExeVersion GetVersionNumbersString(AddBackslash(SourcePath) + "..\target\release\rusty-mind.exe")
+; Drop the always-zero build component: 0.1.1.0 becomes 0.1.1.
+#define AppVersion Copy(ExeVersion, 1, RPos(".", ExeVersion) - 1)
 #define AppPublisher "XenoWorx"
 #define AppExe "rusty-mind.exe"
 #define SourceRoot "..\target\release"
