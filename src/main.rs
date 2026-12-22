@@ -1229,101 +1229,45 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
     let p = state.settings.values.theme.palette();
     let selected = state.settings.tab;
 
-    let tabs = row(
-        SettingsTab::ALL
-            .iter()
-            .map(|tab| {
-                let active = *tab == selected;
-
-                button(text(tab.label()).size(13))
-                    .on_press(Message::SettingsTab(*tab))
-                    .padding(Padding::from([6, 12]))
-                    .style(move |theme, status| {
-                        if active {
-                            accent_button(p)(theme, status)
-                        } else {
-                            let hovered = matches!(
-                                status,
-                                button::Status::Hovered | button::Status::Pressed
-                            );
-
-                            button::Style {
-                                background: if hovered {
-                                    Some(Background::Color(theme::fade(p.accent, 0.1)))
-                                } else {
-                                    None
-                                },
-                                text_color: if hovered { p.text } else { p.muted },
-                                border: Border {
-                                    radius: 8.0.into(),
-                                    ..Border::default()
-                                },
-                                shadow: iced::Shadow::default(),
-                                snap: true,
-                            }
-                        }
-                    })
-                    .into()
-            })
-            .collect::<Vec<_>>(),
-    )
-    .spacing(4);
 
     let body: Element<'_, Message> = match selected {
-        SettingsTab::General => {
-            let toggle = |label: &'static str, detail: &'static str, on: bool, message: Message| {
-                row![
-                    column![
-                        text(label).size(14).color(p.text),
-                        text(detail).size(11).color(p.faint),
-                    ]
-                    .spacing(2),
-                    Space::new().width(Length::Fill),
-                    button(text(if on { "On" } else { "Off" }).size(12))
-                        .on_press(message)
-                        .padding(Padding::from([5, 14]))
-                        .style(move |theme, status| {
-                            if on {
-                                accent_button(p)(theme, status)
-                            } else {
-                                quiet_button(p)(theme, status)
-                            }
-                        }),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center)
-            };
-
-            column![
-                toggle(
+        SettingsTab::General => column![
+            settings_group(p, 
+                "On launch",
+                settings_toggle(p, 
                     "Start minimized to tray",
-                    "Open straight to the tray on launch",
+                    "Open straight to the tray",
                     state.settings.values.compact_on_launch,
                     Message::SetCompactOnLaunch(!state.settings.values.compact_on_launch),
-                ),
-                toggle(
+                )
+                .into(),
+            ),
+            settings_group(p, 
+                "Windows",
+                settings_toggle(p, 
                     "Separate capture window",
                     "Keeps the list at the size you gave it",
                     state.settings.values.split_windows,
                     Message::SetSplitWindows(!state.settings.values.split_windows),
-                ),
-            ]
-            .spacing(16)
-            .into()
-        }
+                )
+                .into(),
+            ),
+        ]
+        .spacing(12)
+        .into(),
         SettingsTab::Appearance => {
-            let mut grid = column![].spacing(8);
+            let mut grid = column![].spacing(6);
 
             for option in theme::AppTheme::ALL {
                 let active = state.settings.values.theme == option;
                 let colors = option.palette();
 
-                let swatch = |color: Color| {
-                    container(Space::new().width(10).height(10)).style(
+                let swatch = move |color: Color| {
+                    container(Space::new().width(12).height(12)).style(
                         move |_: &Theme| container::Style {
                             background: Some(Background::Color(color)),
                             border: Border {
-                                radius: 3.0.into(),
+                                radius: 4.0.into(),
                                 ..Border::default()
                             },
                             ..container::Style::default()
@@ -1338,11 +1282,9 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                             swatch(colors.surface),
                             swatch(colors.accent),
                             swatch(colors.text),
-                            text(option.label()).size(14).color(if active {
-                                p.text_strong
-                            } else {
-                                p.text
-                            }),
+                            text(option.label())
+                                .size(14)
+                                .color(if active { p.text_strong } else { p.text }),
                             Space::new().width(Length::Fill),
                             if active {
                                 text("In use").size(11).color(p.accent)
@@ -1366,7 +1308,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                             } else if hovered {
                                 p.raised
                             } else {
-                                p.surface
+                                Color::TRANSPARENT.into()
                             })),
                             text_color: p.text,
                             border: Border {
@@ -1376,7 +1318,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                                     p.border
                                 },
                                 width: 1.0,
-                                radius: 10.0.into(),
+                                radius: 14.0.into(),
                             },
                             shadow: iced::Shadow::default(),
                             snap: true,
@@ -1387,77 +1329,106 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
 
             let decorated = state.settings.values.decorations;
 
-    let borders = row![
-                column![
-                    text("Window borders").size(14).color(p.text),
-                    text("Off draws RustyMind's own header")
-                        .size(11)
-                        .color(p.faint),
-                ]
-                .spacing(2),
-                Space::new().width(Length::Fill),
-                button(text(if state.settings.values.decorations { "On" } else { "Off" }).size(12))
-                    .on_press(Message::SetDecorations(!state.settings.values.decorations))
-                    .padding(Padding::from([5, 14]))
-                    .style(move |theme, status| {
-                        if decorated {
-                            accent_button(p)(theme, status)
-                        } else {
-                            quiet_button(p)(theme, status)
-                        }
-                    }),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center);
-
             column![
-                text("Theme").size(12).color(p.faint),
-                grid,
-                text("Window").size(12).color(p.faint),
-                borders,
+                settings_group(p, "Theme", grid.into()),
+                settings_group(p, 
+                    "Window",
+                    settings_toggle(p, 
+                        "Window borders",
+                        "Off draws RustyMind's own header",
+                        decorated,
+                        Message::SetDecorations(!decorated),
+                    )
+                    .into(),
+                ),
             ]
-            .spacing(10)
+            .spacing(12)
             .into()
         }
-        SettingsTab::Hotkeys => hotkeys_section(state),
-        SettingsTab::Updates => updates_section(state),
+        SettingsTab::Hotkeys => settings_group(p, "Global hotkeys", hotkeys_section(state)).into(),
+        SettingsTab::Updates => settings_group(p, "Version", updates_section(state)).into(),
     };
+
+    let rail = column(
+        SettingsTab::ALL
+            .iter()
+            .map(|tab| {
+                let active = *tab == selected;
+
+                button(text(tab.label()).size(13))
+                    .on_press(Message::SettingsTab(*tab))
+                    .padding(Padding::from([8, 12]))
+                    .width(Length::Fill)
+                    .style(move |_theme, status| {
+                        let hovered = matches!(
+                            status,
+                            button::Status::Hovered | button::Status::Pressed
+                        );
+
+                        button::Style {
+                            background: if active {
+                                Some(Background::Color(theme::fade(p.accent, 0.16)))
+                            } else if hovered {
+                                Some(Background::Color(theme::fade(p.accent, 0.07)))
+                            } else {
+                                None
+                            },
+                            text_color: if active { p.accent } else { p.muted },
+                            border: Border {
+                                radius: 12.0.into(),
+                                ..Border::default()
+                            },
+                            shadow: iced::Shadow::default(),
+                            snap: true,
+                        }
+                    })
+                    .into()
+            })
+            .collect::<Vec<_>>(),
+    )
+    .spacing(4)
+    .width(120);
 
     let panel = container(
         column![
             row![
-                text("Settings").size(18).color(p.text_strong),
+                text("Settings").size(17).color(p.text_strong),
                 Space::new().width(Length::Fill),
-                icon_button("Close", Message::ToggleSettings, p),
+                button(text("\u{00d7}").size(16))
+                    .on_press(Message::ToggleSettings)
+                    .padding(Padding::from([4, 10]))
+                    .style(ghost_button(p)),
             ]
             .align_y(Alignment::Center),
-            tabs,
-            container(body)
-                .height(Length::FillPortion(1))
-                .width(Length::Fill)
-                .padding(Padding::from([2, 0])),
+            row![
+                rail,
+                scrollable(container(body).width(Length::Fill).padding(Padding::from([0, 4])))
+                    .height(Length::Fill)
+                    .width(Length::Fill)
+                    .style(scrollable_style(p)),
+            ]
+            .spacing(16)
+            .height(Length::Fill),
         ]
-        .spacing(16)
+        .spacing(14)
         .padding(20),
     )
-    .width(420)
-    .height(380)
-    .style(move |_: &Theme| {
-        container::Style {
-            background: Some(Background::Color(p.raised)),
-            text_color: Some(p.text),
-            border: Border {
-                color: p.border_strong,
-                width: 1.0,
-                radius: 16.0.into(),
-            },
-            shadow: iced::Shadow {
-                color: p.shadow,
-                offset: iced::Vector::new(0.0, 12.0),
-                blur_radius: 40.0,
-            },
-            ..container::Style::default()
-        }
+    .width(560)
+    .height(420)
+    .style(move |_: &Theme| container::Style {
+        background: Some(Background::Color(p.raised)),
+        text_color: Some(p.text),
+        border: Border {
+            color: p.border_strong,
+            width: 1.0,
+            radius: 20.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: p.shadow,
+            offset: iced::Vector::new(0.0, 14.0),
+            blur_radius: 44.0,
+        },
+        ..container::Style::default()
     });
 
     // A full-size dim layer catches clicks outside the panel and closes it.
@@ -1466,7 +1437,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_: &Theme| container::Style {
-                background: Some(Background::Color(theme::fade(p.bg, 0.75))),
+                background: Some(Background::Color(theme::fade(p.bg, 0.78))),
                 ..container::Style::default()
             }),
     )
@@ -1478,6 +1449,59 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
     ])
     .width(Length::Fill)
     .height(Length::Fill)
+    .into()
+}
+
+/// A titled group of related settings.
+fn settings_group<'a>(
+    p: theme::Skin,
+    title: &'static str,
+    rows: Element<'a, Message>,
+) -> Element<'a, Message> {
+    container(column![text(title).size(11).color(p.faint), rows].spacing(10))
+        .width(Length::Fill)
+        .padding(Padding::from([14, 16]))
+        .style(move |_: &Theme| container::Style {
+            background: Some(Background::Color(p.surface)),
+            text_color: Some(p.text),
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: 14.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A label with a short explanation and an On/Off button.
+fn settings_toggle<'a>(
+    p: theme::Skin,
+    label: &'static str,
+    detail: &'static str,
+    on: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    row![
+        column![
+            text(label).size(14).color(p.text),
+            text(detail).size(11).color(p.faint),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text(if on { "On" } else { "Off" }).size(12))
+            .on_press(message)
+            .padding(Padding::from([5, 16]))
+            .style(move |theme, status| {
+                if on {
+                    accent_button(p)(theme, status)
+                } else {
+                    quiet_button(p)(theme, status)
+                }
+            }),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -1646,20 +1670,44 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
 
     let p = state.settings.values.theme.palette();
 
-    let tabs = row![
-        tab_button("Ideas", Tab::Ideas, state.tab, state.ideas.len(), p),
-        tab_button("Trash", Tab::Trash, state.tab, state.trash.len(), p),
-    ]
-    .spacing(6);
+    let count = state.visible_ideas().len();
 
-    let search = text_input("Search ideas...", &state.search)
+    let heading = if state.tab == Tab::Ideas {
+        format!(
+            "{} idea{}",
+            count,
+            if count == 1 { "" } else { "s" }
+        )
+    } else {
+        "Trash".to_owned()
+    };
+
+    let search = text_input("Search", &state.search)
         .on_input(Message::SearchInput)
-        .padding(12)
+        .padding(Padding::from([10, 14]))
         .size(14)
         .style(text_input_style(p))
-        .width(Length::Fill);
+        .width(Length::FillPortion(3));
 
-    let add_row = idea_input(state, 16);
+    let toolbar = row![
+        text(heading).size(22).color(p.text_strong),
+        Space::new().width(Length::Fill),
+        search,
+        button(text("Capture").size(13))
+            .on_press(Message::QuickCapture)
+            .padding(Padding::from([9, 16]))
+            .style(quiet_button(p)),
+        button(text("\u{2699}").size(16))
+            .on_press(Message::ToggleSettings)
+            .padding(Padding::from([8, 12]))
+            .style(ghost_button(p)),
+        button(text("\u{00d7}").size(18))
+            .on_press(Message::HideWindow)
+            .padding(Padding::from([6, 12]))
+            .style(ghost_button(p)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
 
     let list: Element<'_, Message> = match state.tab {
         Tab::Ideas => {
@@ -1669,18 +1717,14 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                 if state.search.is_empty() {
                     empty_hint(
                         "Nothing captured yet",
-                        "Type an idea above and press Enter. It'll be here when you need it.",
+                        "Drop an idea into the box above and press Enter.",
                         p,
                     )
                 } else {
-                    empty_hint(
-                        "No matches",
-                        "Try a different word, or clear the search.",
-                        p,
-                    )
+                    empty_hint("No matches", "Try another word, or clear the search.", p)
                 }
             } else {
-                let mut list = column![].spacing(10);
+                let mut rows = column![].spacing(4);
 
                 for (_index, idea) in ideas.iter().enumerate() {
                     let age = format_age(&idea.created, now);
@@ -1696,78 +1740,69 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                             1.0 - (elapsed.as_secs_f32() / span).min(1.0)
                         });
 
-                    // Cards slide in when they first show up.
                     let entrance = ease_out(state.card_progress(&idea.id, state.now));
                     let hovered = state.hovered.as_deref() == Some(idea.id.as_str());
 
-                    // A hairline rule tucked against the card's left edge,
-                    // like a margin mark in a notebook.
-                    let mark = container(Space::new().width(2))
+                    // A slim accent bar that lights up for the active row.
+                    let bar = container(Space::new().width(3))
                         .height(Length::Fill)
-                        .style(move |_: &Theme| {
-                            container::Style {
-                                background: if highlight > 0.01 || hovered {
-                                    Some(Background::Color(p.accent))
-                                } else {
-                                    None
-                                },
-                                border: Border {
-                                    radius: 2.0.into(),
-                                    ..Border::default()
-                                },
-                                ..container::Style::default()
-                            }
+                        .style(move |_: &Theme| container::Style {
+                            background: if highlight > 0.01 || hovered {
+                                Some(Background::Color(p.accent))
+                            } else {
+                                Some(Background::Color(theme::fade(p.border, 0.9)))
+                            },
+                            border: Border {
+                                radius: 2.0.into(),
+                                ..Border::default()
+                            },
+                            ..container::Style::default()
                         });
 
-                    let meta = row![
-                        text(age.unwrap_or_default()).size(12).color(p.faint),
-                        Space::new().width(Length::Fill),
-                        if hovered || highlight > 0.01 {
-                            row![
-                                icon_button("Copy", Message::CopyIdea(idea.id.clone()), p),
-                                icon_button("Delete", Message::RemoveIdea(idea.id.clone()), p),
-                            ]
-                            .spacing(2)
-                            .align_y(Alignment::Center)
-                            .into()
-                        } else {
-                            Element::from(Space::new())
-                        },
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center);
+                    let age = age.unwrap_or_default();
 
-                    let card = column![
+                    let trailing: Element<'_, Message> = if hovered || highlight > 0.01 {
+                        row![
+                            icon_button("Copy", Message::CopyIdea(idea.id.clone()), p),
+                            icon_button("Delete", Message::RemoveIdea(idea.id.clone()), p),
+                        ]
+                        .spacing(2)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else {
+                        text(age.clone()).size(12).color(p.faint).into()
+                    };
+
+                    let body = column![
                         text(&idea.text)
                             .size(15)
                             .width(Length::Fill)
-                            .color(p.text_strong.scale_alpha(0.4 + 0.6 * entrance)),
-                        meta,
+                            .color(p.text_strong.scale_alpha(0.45 + 0.55 * entrance)),
+                        text(age).size(11).color(p.faint),
                     ]
-                    .spacing(7);
+                    .spacing(4)
+                    .width(Length::Fill);
 
-                    list = list.push(
+                    rows = rows.push(
                         mouse_area(
                             container(
-                                row![mark, card]
-                                    .spacing(14)
+                                row![bar, body, trailing]
+                                    .spacing(16)
                                     .align_y(Alignment::Center),
                             )
                             .padding(Padding::from([
                                 14.0 + (1.0 - entrance) * 6.0,
-                                16.0,
+                                14.0,
                             ]))
                             .width(Length::Fill)
-                            .style(move |theme| {
-                                idea_card(p, hovered, highlight)(theme)
-                            }),
+                            .style(move |theme| idea_row(p, hovered, highlight)(theme)),
                         )
                         .on_enter(Message::CardHovered(idea.id.clone()))
                         .on_exit(Message::CardUnhovered),
                     );
                 }
 
-                scrollable(list)
+                scrollable(rows)
                     .height(Length::Fill)
                     .style(scrollable_style(p))
                     .into()
@@ -1783,16 +1818,15 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                     p,
                 )
             } else {
-                let mut list = column![].spacing(10);
+                let mut rows = column![].spacing(4);
 
                 for idea in ideas {
-                    let card = column![
+                    let body = column![
                         text(&idea.text)
                             .size(14)
                             .width(Length::Fill)
                             .color(p.muted),
                         row![
-                            Space::new().width(Length::Fill),
                             icon_button("Restore", Message::RestoreIdea(idea.id.clone()), p),
                             icon_button(
                                 "Delete forever",
@@ -1803,10 +1837,11 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                         .spacing(2)
                         .align_y(Alignment::Center),
                     ]
-                    .spacing(7);
+                    .spacing(6)
+                    .width(Length::Fill);
 
-                    list = list.push(
-                        container(card)
+                    rows = rows.push(
+                        container(body)
                             .padding(Padding::from([14, 16]))
                             .width(Length::Fill)
                             .style(trash_card(p)),
@@ -1814,7 +1849,7 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                 }
 
                 column![
-                    scrollable(list).height(Length::Fill).style(scrollable_style(p)),
+                    scrollable(rows).height(Length::Fill).style(scrollable_style(p)),
                     row![
                         Space::new().width(Length::Fill),
                         button(text("Empty trash").size(13))
@@ -1829,71 +1864,73 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
         }
     };
 
-    let status = if state.copied.is_some() {
-        (p.accent, "Copied to clipboard")
-    } else if state.save_failed {
-        (p.danger, "Could not save to disk")
-    } else {
-        (p.faint, "Saved automatically")
-    };
-
-    let footer = row![
-        text(format!(
-            "{} idea{}",
-            state.ideas.len(),
-            if state.ideas.len() == 1 { "" } else { "s" }
-        ))
-        .size(12)
-        .color(p.faint),
-        text("·").size(12).color(p.border_strong),
-        text(status.1).size(12).color(status.0),
-        Space::new().width(Length::Fill),
-        button(text("\u{2699}").size(15))
-            .on_press(Message::ToggleSettings)
-            .padding(Padding::from([4, 9]))
-            .style(ghost_button(p)),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center);
-
-    let header = row![
-        column![
-            text("RustyMind")
-                .size(24)
-                .font(Font {
-                    weight: iced::font::Weight::Bold,
-                    ..Font::default()
-                })
-                .color(p.text_strong.scale_alpha(reveal)),
-            text("Ideas worth keeping")
-                .size(12)
-                .color(p.faint),
-        ]
-        .spacing(2),
-        Space::new().width(Length::Fill),
-        button(text("Quick capture").size(12))
-            .on_press(Message::QuickCapture)
-            .padding(Padding::from([7, 12]))
-            .style(quiet_button(p)),
-        button(text("×").size(17))
-            .on_press(Message::HideWindow)
-            .padding(Padding::from([4, 12]))
-            .style(ghost_button(p)),
-    ]
-    .align_y(Alignment::Center);
-
-    let page = column![
-        header,
-        tabs,
-        search,
-        add_row,
+    let content = column![
+        toolbar,
+        idea_input(state, 16),
         list,
-        footer,
     ]
     .spacing(16)
-    .padding(Padding::from([22, 24]))
+    .padding(Padding::from([24, 28]))
     .width(Length::Fill)
     .height(Length::Fill);
+
+    let status = if state.copied.is_some() {
+        ("Copied", p.accent)
+    } else if state.save_failed {
+        ("Couldn't save", p.danger)
+    } else {
+        ("Saved", p.faint)
+    };
+
+    let sidebar = container(
+        column![
+            row![
+                container(Space::new().width(22).height(22)).style(move |_: &Theme| {
+                    container::Style {
+                        background: Some(Background::Color(p.accent)),
+                        border: Border {
+                            radius: 6.0.into(),
+                            ..Border::default()
+                        },
+                        ..container::Style::default()
+                    }
+                }),
+                text("RustyMind")
+                    .size(15)
+                    .font(Font {
+                        weight: iced::font::Weight::Bold,
+                        ..Font::default()
+                    })
+                    .color(p.text_strong.scale_alpha(reveal)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            Space::new().height(18),
+            side_button("Ideas", Tab::Ideas, state.tab, state.ideas.len(), p),
+            side_button("Trash", Tab::Trash, state.tab, state.trash.len(), p),
+            Space::new().height(Length::Fill),
+            text(status.0).size(11).color(status.1),
+        ]
+        .spacing(4)
+        .padding(Padding::from([20, 16]))
+        .height(Length::Fill),
+    )
+    .width(184)
+    .height(Length::Fill)
+    .style(move |_: &Theme| container::Style {
+        background: Some(Background::Color(p.surface)),
+        text_color: Some(p.text),
+        border: Border {
+            color: p.border,
+            width: 0.0,
+            radius: 0.0.into(),
+        },
+        ..container::Style::default()
+    });
+
+    let page = row![sidebar, content]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
     let page = container(page)
         .width(Length::Fill)
@@ -1907,62 +1944,137 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
     }
 }
 
+/// One entry in the left rail.
+fn side_button(
+    label: &'static str,
+    tab: Tab,
+    current: Tab,
+    count: usize,
+    skin: theme::Skin,
+) -> Element<'static, Message> {
+    let selected = tab == current;
+
+    button(
+        row![
+            text(label.to_owned()).size(14).color(if selected {
+                skin.text_strong
+            } else {
+                skin.muted
+            }),
+            Space::new().width(Length::Fill),
+            text(count.to_string()).size(11).color(if selected {
+                skin.accent
+            } else {
+                skin.faint
+            }),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::TabSelected(tab))
+    .padding(Padding::from([9, 12]))
+    .width(Length::Fill)
+    .style(move |_theme, status| {
+        let p = skin;
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+
+        button::Style {
+            background: if selected {
+                Some(Background::Color(theme::fade(p.accent, 0.16)))
+            } else if hovered {
+                Some(Background::Color(theme::fade(p.accent, 0.07)))
+            } else {
+                None
+            },
+            text_color: p.text,
+            border: Border {
+                radius: 12.0.into(),
+                ..Border::default()
+            },
+            shadow: iced::Shadow::default(),
+            snap: true,
+        }
+    })
+    .into()
+}
+
 /// The capture box on its own, opened with Shift+Ctrl+T.
 fn compact_view(state: &AppState, reveal: f32) -> Element<'_, Message> {
     let p = state.settings.values.theme.palette();
 
     let heading = row![
-        container(Space::new().width(3).height(16))
-            .style(move |_: &Theme| container::Style {
+        container(Space::new().width(20).height(20)).style(move |_: &Theme| {
+            container::Style {
                 background: Some(Background::Color(p.accent)),
                 border: Border {
-                    radius: 2.0.into(),
+                    radius: 6.0.into(),
                     ..Border::default()
                 },
                 ..container::Style::default()
-            }),
+            }
+        }),
         text("New idea")
-            .size(16)
+            .size(15)
             .font(Font {
                 weight: iced::font::Weight::Semibold,
                 ..Font::default()
             })
             .color(p.text_strong.scale_alpha(reveal)),
         Space::new().width(Length::Fill),
-        text("Enter saves  ·  Esc hides")
-            .size(11)
-            .color(p.faint.scale_alpha(reveal)),
-        button(text("Open list").size(11))
+        button(text("Open list").size(12))
             .on_press(Message::GoFull)
-            .padding(Padding::from([5, 11]))
-            .style(quiet_button(p)),
+            .padding(Padding::from([6, 12]))
+            .style(ghost_button(p)),
+        button(text("\u{00d7}").size(16))
+            .on_press(Message::HideWindow)
+            .padding(Padding::from([4, 10]))
+            .style(ghost_button(p)),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
 
     let note = if state.save_failed {
         ("Could not save to disk", p.danger)
-    } else if state.ideas.is_empty() {
-        ("Captured ideas stay ready in the tray.", p.faint)
     } else {
-        ("", p.faint)
+        ("Enter saves \u{00b7} Esc hides", p.faint)
     };
+
+    let footer = row![
+        text(note.0).size(11).color(note.1.scale_alpha(reveal)),
+        Space::new().width(Length::Fill),
+        text(if state.ideas.is_empty() {
+            ""
+        } else {
+            "Saved to the list"
+        })
+        .size(11)
+        .color(p.faint.scale_alpha(reveal)),
+    ]
+    .align_y(Alignment::Center);
 
     let page = column![
         heading,
-        idea_input(state, 16),
-        text(note.0)
-            .size(11)
-            .color(note.1.scale_alpha(reveal)),
+        idea_input(state, 15),
+        footer,
     ]
     .spacing(12)
-    .padding(Padding::from([16, 18]))
+    .padding(Padding::from([14, 16]))
     .width(Length::Fill);
 
-    container(center(page))
+    // Full-bleed: the OS window has square corners regardless, so the frame
+    // fills it completely and the squareness never shows.
+    container(page)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(page_background(p))
+        .style(move |_: &Theme| container::Style {
+            background: Some(Background::Color(p.bg)),
+            text_color: Some(p.text),
+            border: Border {
+                color: p.accent,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..container::Style::default()
+        })
         .into()
 }
 
@@ -1970,18 +2082,35 @@ fn compact_view(state: &AppState, reveal: f32) -> Element<'_, Message> {
 fn idea_input(state: &AppState, size: u32) -> Element<'_, Message> {
     let p = state.settings.values.theme.palette();
 
+    let field = TextInput::new("What's on your mind?", &state.new_idea)
+        .id(INPUT_ID)
+        .on_input(Message::IdeaInput)
+        .on_submit(Message::AddIdea)
+        .padding(Padding::from([16, 18]))
+        .size(size)
+        .style(move |_theme: &Theme, status: text_input::Status| {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+
+            text_input::Style {
+                background: Background::Color(p.surface),
+                border: Border {
+                    color: if focused { p.accent } else { p.border },
+                    width: if focused { 1.5 } else { 1.0 },
+                    radius: 16.0.into(),
+                },
+                icon: p.muted,
+                placeholder: p.faint,
+                value: p.text_strong,
+                selection: theme::fade(p.accent, 0.35),
+            }
+        })
+        .width(Length::Fill);
+
     row![
-        TextInput::new("Type an idea, press Enter...", &state.new_idea)
-            .id(INPUT_ID)
-            .on_input(Message::IdeaInput)
-            .on_submit(Message::AddIdea)
-            .padding(14)
-            .size(size)
-            .style(text_input_style(p))
-            .width(Length::Fill),
+        field,
         button(text("Add").size(size.saturating_sub(2)))
             .on_press(Message::AddIdea)
-            .padding(Padding::from([14, 22]))
+            .padding(Padding::from([16, 24]))
             .style(accent_button(p)),
     ]
     .spacing(10)
@@ -2006,7 +2135,7 @@ fn text_input_style(
             border: Border {
                 color: border_color,
                 width: if focused { 1.5 } else { 1.0 },
-                radius: 10.0.into(),
+                radius: 14.0.into(),
             },
             icon: p.muted,
             placeholder: p.faint,
@@ -2037,7 +2166,10 @@ fn accent_button(
             } else {
                 p.on_accent
             },
-            border: Border::default(),
+            border: Border {
+                radius: 14.0.into(),
+                ..Border::default()
+            },
             shadow: iced::Shadow::default(),
             snap: true,
         }
@@ -2066,7 +2198,7 @@ fn quiet_button(
                     p.border
                 },
                 width: 1.0,
-                radius: 9.0.into(),
+                radius: 14.0.into(),
             },
             shadow: iced::Shadow::default(),
             snap: true,
@@ -2086,7 +2218,7 @@ fn ghost_button(
             background: lit.then(|| Background::Color(theme::fade(p.accent, 0.12))),
             text_color: if lit { p.text_strong } else { p.muted },
             border: Border {
-                radius: 8.0.into(),
+                radius: 14.0.into(),
                 ..Border::default()
             },
             shadow: iced::Shadow::default(),
@@ -2112,7 +2244,7 @@ fn danger_button(
             border: Border {
                 color: theme::fade(p.danger, 0.4),
                 width: 1.0,
-                radius: 9.0.into(),
+                radius: 14.0.into(),
             },
             shadow: iced::Shadow::default(),
             snap: true,
@@ -2120,73 +2252,6 @@ fn danger_button(
     }
 }
 
-fn tab_button(
-    label: &'static str,
-    tab: Tab,
-    current: Tab,
-    count: usize,
-    skin: theme::Skin,
-) -> Element<'static, Message> {
-    let selected = tab == current;
-
-    let count_label = if count > 0 {
-        format!("  {count}")
-    } else {
-        String::new()
-    };
-
-    button(
-        row![
-            text(label.to_owned()).size(14).color(if selected {
-                skin.accent
-            } else {
-                skin.muted
-            }),
-            text(count_label)
-                .size(12)
-                .color(if selected {
-                    theme::fade(skin.accent, 0.7)
-                } else {
-                    skin.faint
-                }),
-        ]
-        .align_y(Alignment::Center),
-    )
-    .on_press(Message::TabSelected(tab))
-    .padding(Padding::from([7, 14]))
-    .style(move |_theme, status| {
-        let p = skin;
-
-        if selected {
-            button::Style {
-                background: Some(Background::Color(theme::fade(p.accent, 0.16))),
-                text_color: p.accent,
-                border: Border {
-                    color: theme::mix(p.border, p.accent, 0.45),
-                    width: 1.0,
-                    radius: 9.0.into(),
-                },
-                shadow: iced::Shadow::default(),
-                snap: true,
-            }
-        } else {
-            let hovered =
-                matches!(status, button::Status::Hovered | button::Status::Pressed);
-
-            button::Style {
-                background: hovered.then(|| Background::Color(theme::fade(p.accent, 0.08))),
-                text_color: if hovered { p.text } else { p.muted },
-                border: Border {
-                    radius: 9.0.into(),
-                    ..Border::default()
-                },
-                shadow: iced::Shadow::default(),
-                snap: true,
-            }
-        }
-    })
-    .into()
-}
 
 fn icon_button(
     label: &'static str,
@@ -2235,39 +2300,29 @@ fn ease_out(t: f32) -> f32 {
 
 /// Notebook-like card: a quiet surface with a fine hairline that takes the
 /// accent colour while hovered or freshly added.
-fn idea_card(
+
+/// A flat list row rather than a boxed card: the list reads as one surface,
+/// and only the hovered or freshly added row lifts.
+fn idea_row(
     skin: theme::Skin,
     hovered: bool,
     highlight: f32,
 ) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| {
-    let p = skin;
-
-    let background = if hovered {
-        theme::mix(p.surface, p.accent, 0.07)
-    } else {
-        p.surface
-    };
-
-    container::Style {
-        background: Some(Background::Color(background)),
-        text_color: Some(p.text),
-        border: Border {
-            color: theme::mix(p.border, p.accent, highlight.max(if hovered { 0.6 } else { 0.0 })),
-            width: 1.0,
-            radius: 12.0.into(),
-        },
-        shadow: if hovered {
-            iced::Shadow {
-                color: p.shadow,
-                offset: iced::Vector::new(0.0, 3.0),
-                blur_radius: 14.0,
-            }
+    move |_theme| container::Style {
+        background: if hovered || highlight > 0.01 {
+            Some(Background::Color(theme::fade(
+                skin.accent,
+                0.06 + 0.1 * highlight,
+            )))
         } else {
-            iced::Shadow::default()
+            None
+        },
+        text_color: Some(skin.text),
+        border: Border {
+            radius: 10.0.into(),
+            ..Border::default()
         },
         ..container::Style::default()
-    }
     }
 }
 

@@ -108,4 +108,4 @@ The setup program is written to `dist\`.
 
 ## Status
 
-v0.2.1 — early, and deliberately small. If something is missing, it's probably because the app is meant to stay out of the way.
+v0.3.0 — early, and deliberately small. If something is missing, it's probably because the app is meant to stay out of the way.
