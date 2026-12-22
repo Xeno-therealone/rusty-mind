@@ -118,9 +118,9 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            decorations: true,
+            decorations: false,
             compact_on_launch: false,
-            split_windows: false,
+            split_windows: true,
             hotkeys: hotkey::defaults(),
         }
     }
@@ -181,6 +181,8 @@ enum Message {
     WindowOpened(window::Id, View),
     /// Separates the views into their own windows, or merges them back.
     SetSplitWindows(bool),
+    /// The in-window close button: hides to the tray, like the title bar would.
+    HideWindow,
 }
 
 /// Settings state: the persisted values plus whether the panel is open.
@@ -1023,6 +1025,7 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.save();
             Task::none()
         }
+        Message::HideWindow => hide_active(state),
         Message::SetSplitWindows(on) => {
             state.settings.values.split_windows = on;
             state.save();
@@ -1600,6 +1603,10 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                 .on_press(Message::QuickCapture)
                 .padding(Padding::from([5, 10]))
                 .style(button::secondary),
+            button(text("×").size(16))
+                .on_press(Message::HideWindow)
+                .padding(Padding::from([2, 10]))
+                .style(button::text),
         ]
         .align_y(Alignment::Center),
         tabs,
