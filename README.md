@@ -15,6 +15,12 @@ RustyMind is a small, fast, keyboard-first note catcher that lives out of your w
 
 Neither of those needs a full notes app. They need something that opens instantly, takes one line, and disappears.
 
+## Light when idle
+
+Sitting in the tray, RustyMind uses no CPU and no GPU — it's asleep until you call it.
+
+![RustyMind idle in Task Manager: 0% GPU, 0% CPU, 79.3 MB memory](docs/idle-usage.png)
+
 ## Features
 
 - **Instant capture from anywhere** — a global hotkey brings up a minimal capture box, even when RustyMind isn't focused. Type, press Enter, it's saved.
