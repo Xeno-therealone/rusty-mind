@@ -1848,9 +1848,9 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
         text("·").size(12).color(p.border_strong),
         text(status.1).size(12).color(status.0),
         Space::new().width(Length::Fill),
-        button(text("Settings").size(12))
+        button(text("\u{2699}").size(15))
             .on_press(Message::ToggleSettings)
-            .padding(Padding::from([5, 10]))
+            .padding(Padding::from([4, 9]))
             .style(ghost_button(p)),
     ]
     .spacing(10)
