@@ -116,6 +116,8 @@ struct Settings {
     split_windows: bool,
     /// Which colour palette the app wears.
     theme: theme::AppTheme,
+    /// Which typeface the interface uses.
+    font: AppFont,
     /// Global hotkeys, in `hotkey::Hotkey::ALL` order.
     hotkeys: hotkey::Bindings,
 }
@@ -127,6 +129,7 @@ impl Default for Settings {
             compact_on_launch: false,
             split_windows: true,
             theme: theme::AppTheme::default(),
+            font: AppFont::default(),
             hotkeys: hotkey::defaults(),
         }
     }
@@ -194,9 +197,103 @@ enum Message {
     DragWindow(window::Id),
     /// Picks a colour palette.
     SetTheme(theme::AppTheme),
+    /// Picks a typeface.
+    SetFont(AppFont),
     /// Switches the settings panel between its categories.
     SettingsTab(SettingsTab),
 }
+
+/// The typeface the whole interface uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum AppFont {
+    /// A coding face, quiet and legible; the app's default.
+    #[default]
+    JetBrainsMono,
+    /// Share Tech, narrow and technical.
+    ShareTech,
+    /// Inter, a neutral interface sans.
+    Inter,
+    /// Noto Sans, plain and wide-coverage.
+    NotoSans,
+    /// Lora, a reading serif.
+    Lora,
+    /// Fira Code, a mono with programming ligatures.
+    FiraCode,
+    /// Source Code Pro, a lighter mono.
+    SourceCodePro,
+}
+
+impl AppFont {
+    const ALL: [AppFont; 7] = [
+        AppFont::JetBrainsMono,
+        AppFont::ShareTech,
+        AppFont::Inter,
+        AppFont::NotoSans,
+        AppFont::Lora,
+        AppFont::FiraCode,
+        AppFont::SourceCodePro,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            AppFont::JetBrainsMono => "JetBrains Mono",
+            AppFont::ShareTech => "Share Tech",
+            AppFont::Inter => "Inter",
+            AppFont::NotoSans => "Noto Sans",
+            AppFont::Lora => "Lora",
+            AppFont::FiraCode => "Fira Code",
+            AppFont::SourceCodePro => "Source Code Pro",
+        }
+    }
+
+    fn family(self) -> iced::font::Family {
+        iced::font::Family::Name(self.label())
+    }
+
+    fn font(self) -> Font {
+        Font {
+            family: self.family(),
+            ..Font::default()
+        }
+    }
+}
+
+
+/// A text element in the current family.
+fn label<'a>(content: impl text::IntoFragment<'a>) -> iced::widget::text::Text<'a> {
+    text(content).font(font_now())
+}
+
+/// The current family as a `Font`.
+fn font_now() -> Font {
+    use std::sync::atomic::Ordering;
+
+    let index = ACTIVE_FONT.load(Ordering::Relaxed) as usize;
+
+    AppFont::ALL
+        .get(index)
+        .copied()
+        .unwrap_or_default()
+        .font()
+}
+
+/// The family the current window is drawn in. Set once per view call and
+/// read by `label`, so every piece of text follows the Settings choice
+/// without threading a font through every helper.
+static ACTIVE_FONT: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+/// The bundled faces, compiled into the binary so installs carry them.
+const FONTS: [&[u8]; 7] = [
+    include_bytes!("../fonts/JetBrainsMono.ttf"),
+    include_bytes!("../fonts/ShareTech.ttf"),
+    include_bytes!("../fonts/Inter.ttf"),
+    include_bytes!("../fonts/NotoSans.ttf"),
+    include_bytes!("../fonts/Lora.ttf"),
+    include_bytes!("../fonts/FiraCode.ttf"),
+    include_bytes!("../fonts/SourceCodePro.ttf"),
+];
 
 /// A category of the settings panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1126,6 +1223,11 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.save();
             Task::none()
         }
+        Message::SetFont(picked) => {
+            state.settings.values.font = picked;
+            state.save();
+            Task::none()
+        }
         Message::SettingsTab(tab) => {
             state.settings.tab = tab;
             Task::none()
@@ -1320,6 +1422,68 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
         .spacing(12)
         .into(),
         SettingsTab::Appearance => {
+            let mut fonts = column![].spacing(6);
+
+            for option in AppFont::ALL {
+                let active = state.settings.values.font == option;
+
+                fonts = fonts.push(
+                    button(
+                        row![
+                            label("Aa")
+                                .size(15)
+                                .font(Font {
+                                    family: option.family(),
+                                    ..Font::default()
+                                })
+                                .color(if active { p.accent } else { p.muted }),
+                            label(option.label()).size(14).color(if active {
+                                p.text_strong
+                            } else {
+                                p.text
+                            }),
+                            Space::new().width(Length::Fill),
+                            if active {
+                                label("In use").size(11).color(p.accent)
+                            } else {
+                                label("").size(11)
+                            },
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Message::SetFont(option))
+                    .padding(Padding::from([9, 12]))
+                    .width(Length::Fill)
+                    .style(move |_theme, status| {
+                        let hovered =
+                            matches!(status, button::Status::Hovered | button::Status::Pressed);
+
+                        button::Style {
+                            background: Some(Background::Color(if active {
+                                theme::fade(p.accent, 0.12)
+                            } else if hovered {
+                                p.raised
+                            } else {
+                                Color::TRANSPARENT.into()
+                            })),
+                            text_color: p.text,
+                            border: Border {
+                                color: if active {
+                                    theme::mix(p.border, p.accent, 0.7)
+                                } else {
+                                    p.border
+                                },
+                                width: 1.0,
+                                radius: 14.0.into(),
+                            },
+                            shadow: iced::Shadow::default(),
+                            snap: true,
+                        }
+                    }),
+                );
+            }
+
             let mut grid = column![].spacing(6);
 
             for option in theme::AppTheme::ALL {
@@ -1346,14 +1510,14 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
                             swatch(colors.surface),
                             swatch(colors.accent),
                             swatch(colors.text),
-                            text(option.label())
+                            label(option.label())
                                 .size(14)
                                 .color(if active { p.text_strong } else { p.text }),
                             Space::new().width(Length::Fill),
                             if active {
-                                text("In use").size(11).color(p.accent)
+                                label("In use").size(11).color(p.accent)
                             } else {
-                                text("").size(11)
+                                label("").size(11)
                             },
                         ]
                         .spacing(8)
@@ -1394,6 +1558,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
             let decorated = state.settings.values.decorations;
 
             column![
+                settings_group(p, "Typeface", fonts.into()),
                 settings_group(p, "Theme", grid.into()),
                 settings_group(p, 
                     "Window",
@@ -1419,7 +1584,7 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
             .map(|tab| {
                 let active = *tab == selected;
 
-                button(text(tab.label()).size(13))
+                button(label(tab.label()).size(13))
                     .on_press(Message::SettingsTab(*tab))
                     .padding(Padding::from([8, 12]))
                     .width(Length::Fill)
@@ -1456,9 +1621,9 @@ fn settings_view(state: &AppState) -> Element<'_, Message> {
     let panel = container(
         column![
             row![
-                text("Settings").size(17).color(p.text_strong),
+                label("Settings").size(17).color(p.text_strong),
                 Space::new().width(Length::Fill),
-                button(text("\u{00d7}").size(16))
+                button(label("\u{00d7}").size(16))
                     .on_press(Message::ToggleSettings)
                     .padding(Padding::from([4, 10]))
                     .style(ghost_button(p)),
@@ -1522,7 +1687,7 @@ fn settings_group<'a>(
     title: &'static str,
     rows: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    container(column![text(title).size(11).color(p.faint), rows].spacing(10))
+    container(column![label(title).size(11).color(p.faint), rows].spacing(10))
         .width(Length::Fill)
         .padding(Padding::from([14, 16]))
         .style(move |_: &Theme| container::Style {
@@ -1541,19 +1706,19 @@ fn settings_group<'a>(
 /// A label with a short explanation and an On/Off button.
 fn settings_toggle<'a>(
     p: theme::Skin,
-    label: &'static str,
+    title: &'static str,
     detail: &'static str,
     on: bool,
     message: Message,
 ) -> Element<'a, Message> {
     row![
         column![
-            text(label).size(14).color(p.text),
-            text(detail).size(11).color(p.faint),
+            label(title).size(14).color(p.text),
+            label(detail).size(11).color(p.faint),
         ]
         .spacing(2)
         .width(Length::Fill),
-        button(text(if on { "On" } else { "Off" }).size(12))
+        button(label(if on { "On" } else { "Off" }).size(12))
             .on_press(message)
             .padding(Padding::from([5, 16]))
             .style(move |theme, status| {
@@ -1586,9 +1751,9 @@ fn hotkeys_section(state: &AppState) -> Element<'_, Message> {
 
         items = items.push(
             row![
-                text(hotkey.label()).size(14).color(p.text),
+                label(hotkey.label()).size(14).color(p.text),
                 Space::new().width(Length::Fill),
-                button(text(shown).size(12))
+                button(label(shown).size(12))
                     .on_press(if capturing {
                         Message::CancelRebind
                     } else {
@@ -1610,9 +1775,9 @@ fn hotkeys_section(state: &AppState) -> Element<'_, Message> {
 
     items = items.push(
         row![
-            text("Esc to cancel").size(11).color(p.faint),
+            label("Esc to cancel").size(11).color(p.faint),
             Space::new().width(Length::Fill),
-            button(text("Reset to defaults").size(12))
+            button(label("Reset to defaults").size(12))
                 .on_press(Message::ResetHotkeys)
                 .padding(Padding::from([5, 14]))
                 .style(ghost_button(p)),
@@ -1623,7 +1788,7 @@ fn hotkeys_section(state: &AppState) -> Element<'_, Message> {
 
     if let Some(warning) = &state.settings.warning {
         items = items.push(
-            text(warning.clone())
+            label(warning.clone())
                 .size(11)
                 .color(p.danger),
         );
@@ -1640,13 +1805,13 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
 
     let mut items = column![].spacing(8).push(
         row![
-            text(current).size(12).color(muted),
+            label(current).size(12).color(muted),
             Space::new().width(Length::Fill),
             match state.settings.update {
-                updater::UpdateStatus::Checking => button(text("Checking…").size(12))
+                updater::UpdateStatus::Checking => button(label("Checking…").size(12))
                     .padding(Padding::from([5, 14]))
                     .style(quiet_button(p)),
-                _ => button(text("Check for updates").size(12))
+                _ => button(label("Check for updates").size(12))
                     .on_press(Message::CheckUpdates)
                     .padding(Padding::from([5, 14]))
                     .style(quiet_button(p)),
@@ -1659,10 +1824,10 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
     match &state.settings.update {
         updater::UpdateStatus::Idle | updater::UpdateStatus::Checking => {}
         updater::UpdateStatus::UpToDate => items = items.push(
-            text("You're running the latest version.").size(11).color(muted),
+            label("You're running the latest version.").size(11).color(muted),
         ),
         updater::UpdateStatus::NoReleases => items = items.push(
-            text("No releases published yet.").size(11).color(muted),
+            label("No releases published yet.").size(11).color(muted),
         ),
         updater::UpdateStatus::Available {
             version,
@@ -1670,18 +1835,18 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
             download,
         } => {
             items = items.push(
-                text(format!("Version {version} is available."))
+                label(format!("Version {version} is available."))
                     .size(11)
                     .color(muted),
             );
 
             items = items.push(match download {
                 Some(installer) => row![
-                    button(text("Download and install").size(12))
+                    button(label("Download and install").size(12))
                         .on_press(Message::InstallUpdate(installer.clone()))
                         .padding(Padding::from([5, 14]))
                         .style(accent_button(p)),
-                    button(text("Release notes").size(12))
+                    button(label("Release notes").size(12))
                         .on_press(Message::OpenRelease(page.clone()))
                         .padding(Padding::from([5, 14]))
                         .style(ghost_button(p)),
@@ -1689,10 +1854,10 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
                 .spacing(8)
                 .align_y(Alignment::Center),
                 None => row![
-                    text("This release has no installer attached.")
+                    label("This release has no installer attached.")
                         .size(11)
                         .color(muted),
-                    button(text("Release page").size(12))
+                    button(label("Release page").size(12))
                         .on_press(Message::OpenRelease(page.clone()))
                         .padding(Padding::from([5, 14]))
                         .style(quiet_button(p)),
@@ -1703,13 +1868,13 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
         }
         updater::UpdateStatus::Downloading { version } => {
             items = items.push(
-                text(format!("Downloading version {version}…"))
+                label(format!("Downloading version {version}…"))
                     .size(11)
                     .color(muted),
             );
         }
         updater::UpdateStatus::Error(message) => items = items.push(
-            text(message.clone()).size(11).color(p.danger),
+            label(message.clone()).size(11).color(p.danger),
         ),
     }
 
@@ -1717,6 +1882,11 @@ fn updates_section(state: &AppState) -> Element<'_, Message> {
 }
 
 fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
+    {
+        use std::sync::atomic::Ordering;
+        ACTIVE_FONT.store(state.settings.values.font as u8, Ordering::Relaxed);
+    }
+
     let now = now_seconds();
     // Fades the contents in when the window pops up.
     let reveal = state
@@ -1756,18 +1926,18 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
     let toward = window;
 
     let toolbar = row![
-        text(heading).size(22).color(p.text_strong),
+        label(heading).size(22).color(p.text_strong),
         Space::new().width(Length::Fill),
         search,
-        button(text("Capture").size(13))
+        button(label("Capture").size(13))
             .on_press(Message::QuickCapture)
             .padding(Padding::from([9, 16]))
             .style(quiet_button(p)),
-        button(text("\u{2699}").size(16))
+        button(label("\u{2699}").size(16))
             .on_press(Message::ToggleSettings)
             .padding(Padding::from([8, 12]))
             .style(ghost_button(p)),
-        button(text("\u{00d7}").size(18))
+        button(label("\u{00d7}").size(18))
             .on_press(Message::HideWindow)
             .padding(Padding::from([6, 12]))
             .style(ghost_button(p)),
@@ -1855,15 +2025,15 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                         .clip(true)
                         .into()
                     } else {
-                        text(age.clone()).size(12).color(p.faint).into()
+                        label(age.clone()).size(12).color(p.faint).into()
                     };
 
                     let body = column![
-                        text(&idea.text)
+                        label(&idea.text)
                             .size(15)
                             .width(Length::Fill)
                             .color(p.text_strong.scale_alpha(0.45 + 0.55 * entrance)),
-                        text(age).size(11).color(p.faint),
+                        label(age).size(11).color(p.faint),
                     ]
                     .spacing(4)
                     .width(Length::Fill);
@@ -1913,7 +2083,7 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
 
                 for idea in ideas {
                     let body = column![
-                        text(&idea.text)
+                        label(&idea.text)
                             .size(14)
                             .width(Length::Fill)
                             .color(p.muted),
@@ -1943,7 +2113,7 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                     scrollable(rows).height(Length::Fill).style(scrollable_style(p)),
                     row![
                         Space::new().width(Length::Fill),
-                        button(text("Empty trash").size(13))
+                        button(label("Empty trash").size(13))
                             .on_press(Message::EmptyTrash)
                             .style(danger_button(p))
                             .padding(Padding::from([8, 16])),
@@ -1990,11 +2160,11 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                         ..container::Style::default()
                     }
                 }),
-                text("RustyMind")
+                label("RustyMind")
                     .size(15)
                     .font(Font {
                         weight: iced::font::Weight::Bold,
-                        ..Font::default()
+                        ..font_now()
                     })
                     .color(p.text_strong.scale_alpha(reveal)),
             ]
@@ -2004,7 +2174,7 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
             side_button("Ideas", Tab::Ideas, state.tab, state.ideas.len(), p),
             side_button("Trash", Tab::Trash, state.tab, state.trash.len(), p),
             Space::new().height(Length::Fill),
-            text(status.0).size(11).color(status.1),
+            label(status.0).size(11).color(status.1),
         ]
         .spacing(4)
         .padding(Padding::from([20, 16]))
@@ -2041,7 +2211,7 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
 
 /// One entry in the left rail.
 fn side_button(
-    label: &'static str,
+    caption: &'static str,
     tab: Tab,
     current: Tab,
     count: usize,
@@ -2051,13 +2221,13 @@ fn side_button(
 
     button(
         row![
-            text(label.to_owned()).size(14).color(if selected {
+            label(caption).size(14).color(if selected {
                 skin.text_strong
             } else {
                 skin.muted
             }),
             Space::new().width(Length::Fill),
-            text(count.to_string()).size(11).color(if selected {
+            label(count.to_string()).size(11).color(if selected {
                 skin.accent
             } else {
                 skin.faint
@@ -2111,19 +2281,19 @@ fn compact_view(
                 ..container::Style::default()
             }
         }),
-        text("New idea")
+        label("New idea")
             .size(15)
             .font(Font {
                 weight: iced::font::Weight::Semibold,
-                ..Font::default()
+                ..font_now()
             })
             .color(p.text_strong.scale_alpha(reveal)),
         Space::new().width(Length::Fill),
-        button(text("Open list").size(12))
+        button(label("Open list").size(12))
             .on_press(Message::GoFull)
             .padding(Padding::from([6, 12]))
             .style(ghost_button(p)),
-        button(text("\u{00d7}").size(16))
+        button(label("\u{00d7}").size(16))
             .on_press(Message::HideWindow)
             .padding(Padding::from([4, 10]))
             .style(ghost_button(p)),
@@ -2140,9 +2310,9 @@ fn compact_view(
     };
 
     let footer = row![
-        text(note.0).size(11).color(note.1.scale_alpha(reveal)),
+        label(note.0).size(11).color(note.1.scale_alpha(reveal)),
         Space::new().width(Length::Fill),
-        text(if state.ideas.is_empty() {
+        label(if state.ideas.is_empty() {
             ""
         } else {
             "Saved to the list"
@@ -2209,7 +2379,7 @@ fn idea_input(state: &AppState, size: u32) -> Element<'_, Message> {
 
     row![
         field,
-        button(text("Add").size(size.saturating_sub(2)))
+        button(label("Add").size(size.saturating_sub(2)))
             .on_press(Message::AddIdea)
             .padding(Padding::from([16, 24]))
             .style(accent_button(p)),
@@ -2355,11 +2525,11 @@ fn danger_button(
 
 
 fn icon_button(
-    label: &'static str,
+    caption: &'static str,
     message: Message,
     skin: theme::Skin,
 ) -> Element<'static, Message> {
-    button(text(label).size(12))
+    button(label(caption).size(12))
         .on_press(message)
         .padding(Padding::from([4, 8]))
         .style(ghost_button(skin))
@@ -2374,8 +2544,8 @@ fn empty_hint(
 ) -> Element<'static, Message> {
     center(
         column![
-            text(message).size(15).color(skin.text),
-            text(detail).size(12).color(skin.faint),
+            label(message).size(15).color(skin.text),
+            label(detail).size(12).color(skin.faint),
         ]
         .spacing(6)
         .align_x(Alignment::Center),
@@ -2632,7 +2802,17 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    iced::daemon(boot, update, view)
+    let startup_font = load_data().settings.font;
+
+    let mut daemon = iced::daemon(boot, update, view);
+
+    for font in FONTS {
+        daemon = daemon.font(font);
+    }
+
+    let daemon = daemon.default_font(startup_font.font());
+
+    daemon
         .title(|state: &AppState, _: window::Id| {
             format!("RustyMind · {}", state.settings.values.theme.label())
         })
