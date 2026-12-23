@@ -187,6 +187,8 @@ enum Message {
     SetSplitWindows(bool),
     /// The in-window close button: hides to the tray, like the title bar would.
     HideWindow,
+    /// Starts dragging the window; the pointer must stay held.
+    DragWindow(window::Id),
     /// Picks a colour palette.
     SetTheme(theme::AppTheme),
     /// Switches the settings panel between its categories.
@@ -1064,6 +1066,7 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::HideWindow => hide_active(state),
+        Message::DragWindow(id) => window::drag(id),
         Message::SetTheme(picked) => {
             state.settings.values.theme = picked;
             state.save();
@@ -1661,11 +1664,11 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
 
     // The separate capture window only ever draws the capture box.
     if Some(window) == state.capture_window {
-        return compact_view(state, reveal);
+        return compact_view(state, reveal, window);
     }
 
     if state.compact {
-        return compact_view(state, reveal);
+        return compact_view(state, reveal, window);
     }
 
     let p = state.settings.values.theme.palette();
@@ -1688,6 +1691,8 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
         .size(14)
         .style(text_input_style(p))
         .width(Length::FillPortion(3));
+
+    let toward = window;
 
     let toolbar = row![
         text(heading).size(22).color(p.text_strong),
@@ -1864,6 +1869,10 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
         }
     };
 
+    // Only the heading and the gap beside it drag; the buttons and search
+    // keep receiving their own clicks.
+    let toolbar = mouse_area(toolbar).on_press(Message::DragWindow(toward));
+
     let content = column![
         toolbar,
         idea_input(state, 16),
@@ -1998,7 +2007,11 @@ fn side_button(
 }
 
 /// The capture box on its own, opened with Shift+Ctrl+T.
-fn compact_view(state: &AppState, reveal: f32) -> Element<'_, Message> {
+fn compact_view(
+    state: &AppState,
+    reveal: f32,
+    window: window::Id,
+) -> Element<'_, Message> {
     let p = state.settings.values.theme.palette();
 
     let heading = row![
@@ -2031,6 +2044,8 @@ fn compact_view(state: &AppState, reveal: f32) -> Element<'_, Message> {
     ]
     .spacing(10)
     .align_y(Alignment::Center);
+
+    let heading = mouse_area(heading).on_press(Message::DragWindow(window));
 
     let note = if state.save_failed {
         ("Could not save to disk", p.danger)
