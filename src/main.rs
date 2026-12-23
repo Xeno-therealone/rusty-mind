@@ -68,6 +68,8 @@ struct AppState {
     /// Card index -> time it was first drawn, so cards slide in one by one.
     card_seen: std::collections::HashMap<String, iced::time::Instant>,
     hovered: Option<String>,
+    /// Per-row hover strength, eased towards 0 or 1 each frame.
+    hover_fade: std::collections::HashMap<String, f32>,
     now: iced::time::Instant,
     /// Application settings for changeable preferences.
     settings: SettingsState,
@@ -161,7 +163,8 @@ enum Message {
     Settle(window::Id, Size),
     /// The pointer entered or left an idea card.
     CardHovered(String),
-    CardUnhovered,
+    /// The pointer left this roster row.
+    CardLeft(String),
     /// Asks GitHub for the latest release.
     CheckUpdates,
     /// The update check finished.
@@ -271,6 +274,7 @@ impl AppState {
             full_size: FULL_SIZE,
             card_seen: std::collections::HashMap::new(),
             hovered: None,
+            hover_fade: std::collections::HashMap::new(),
             now: iced::time::Instant::now(),
             settings: SettingsState {
                 show_settings: false,
@@ -454,6 +458,50 @@ impl AppState {
         let elapsed = now.saturating_duration_since(*seen).as_secs_f32();
 
         (elapsed / 0.3).min(1.0)
+    }
+
+    /// Eases each row's hover strength towards its target.
+    fn track_hover(&mut self, dt: f32) {
+        let Some(id) = self.hovered.clone() else {
+            // No row is hovered: everything retracts, and each row keeps its
+            // own last value so the retreat mirrors the way it arrived.
+            let seen: Vec<String> = self.hover_fade.keys().cloned().collect();
+
+            for key in seen {
+                let value = self.hover_fade.get(&key).copied().unwrap_or(0.0);
+                let eased = decay(value, dt);
+
+                if eased < 0.001 {
+                    self.hover_fade.remove(&key);
+                } else {
+                    self.hover_fade.insert(key, eased);
+                }
+            }
+
+            return;
+        };
+
+        let seen: Vec<String> = self.hover_fade.keys().cloned().collect();
+
+        for key in seen {
+            if key == id {
+                continue;
+            }
+
+            let value = self.hover_fade.get(&key).copied().unwrap_or(0.0);
+            let eased = decay(value, dt);
+
+            if eased < 0.001 {
+                self.hover_fade.remove(&key);
+            } else {
+                self.hover_fade.insert(key, eased);
+            }
+        }
+
+        // The hovered row eases in and settles, with a soft overshoot at the
+        // end so the movement reads as a spring rather than a stop.
+        let value = self.hover_fade.get(&id).copied().unwrap_or(0.0);
+        self.hover_fade.insert(id, approach(value, dt));
     }
 
     /// Registers newly visible ideas so they animate in, and forgets
@@ -960,8 +1008,14 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             present(state, false, false)
         }
         Message::Tick(now) => {
+            let dt = now
+                .saturating_duration_since(state.now)
+                .as_secs_f32()
+                .min(0.1);
+
             state.now = now;
             state.track_cards(now);
+            state.track_hover(dt);
             state.settle_rebind(now);
 
             if let Some(at) = state.copied_at {
@@ -1158,11 +1212,18 @@ fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::batch(work)
         }
         Message::CardHovered(id) => {
-            state.hovered = Some(id);
+            if state.hovered.as_deref() != Some(id.as_str()) {
+                state.hovered = Some(id);
+            }
             Task::none()
         }
-        Message::CardUnhovered => {
-            state.hovered = None;
+        Message::CardLeft(id) => {
+            // Only the row that still thinks it is hovered may clear it; a
+            // late exit from a row the pointer already left must not cancel
+            // the row the pointer is now on.
+            if state.hovered.as_deref() == Some(id.as_str()) {
+                state.hovered = None;
+            }
             Task::none()
         }
         Message::CheckUpdates => {
@@ -1746,33 +1807,52 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                         });
 
                     let entrance = ease_out(state.card_progress(&idea.id, state.now));
-                    let hovered = state.hovered.as_deref() == Some(idea.id.as_str());
+                    let fade = state
+                        .hover_fade
+                        .get(&idea.id)
+                        .copied()
+                        .unwrap_or(0.0);
 
                     // A slim accent bar that lights up for the active row.
-                    let bar = container(Space::new().width(3))
+                    let bar_width = 3.0 + 2.0 * fade;
+
+                    let bar = container(Space::new().width(bar_width))
                         .height(Length::Fill)
-                        .style(move |_: &Theme| container::Style {
-                            background: if highlight > 0.01 || hovered {
-                                Some(Background::Color(p.accent))
-                            } else {
-                                Some(Background::Color(theme::fade(p.border, 0.9)))
-                            },
-                            border: Border {
-                                radius: 2.0.into(),
-                                ..Border::default()
-                            },
-                            ..container::Style::default()
+                        .style(move |_: &Theme| {
+                            let strength = (fade * 0.7 + highlight).clamp(0.0, 1.0);
+
+                            container::Style {
+                                background: Some(Background::Color(theme::mix(
+                                    p.border,
+                                    p.accent,
+                                    strength,
+                                ))),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Border::default()
+                                },
+                                ..container::Style::default()
+                            }
                         });
 
                     let age = age.unwrap_or_default();
 
-                    let trailing: Element<'_, Message> = if hovered || highlight > 0.01 {
-                        row![
-                            icon_button("Copy", Message::CopyIdea(idea.id.clone()), p),
-                            icon_button("Delete", Message::RemoveIdea(idea.id.clone()), p),
-                        ]
-                        .spacing(2)
-                        .align_y(Alignment::Center)
+                    // Copy and Delete slide in from the right as the row
+                    // lights up, fading with it rather than appearing.
+                    let reveal_amount = fade.max(highlight);
+                    let actions_width = 96.0 * reveal_amount;
+
+                    let trailing: Element<'_, Message> = if reveal_amount > 0.02 {
+                        container(
+                            row![
+                                icon_button("Copy", Message::CopyIdea(idea.id.clone()), p),
+                                icon_button("Delete", Message::RemoveIdea(idea.id.clone()), p),
+                            ]
+                            .spacing(2)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::Fixed(actions_width))
+                        .clip(true)
                         .into()
                     } else {
                         text(age.clone()).size(12).color(p.faint).into()
@@ -1797,13 +1877,19 @@ fn view(state: &AppState, window: window::Id) -> Element<'_, Message> {
                             )
                             .padding(Padding::from([
                                 14.0 + (1.0 - entrance) * 6.0,
-                                14.0,
+                                14.0 + 2.0 * fade,
                             ]))
                             .width(Length::Fill)
-                            .style(move |theme| idea_row(p, hovered, highlight)(theme)),
+                            .style(move |theme| idea_row(p, fade, highlight)(theme)),
                         )
-                        .on_enter(Message::CardHovered(idea.id.clone()))
-                        .on_exit(Message::CardUnhovered),
+                        // The row reports its own pointer movement, so hover
+                        // follows the row under the cursor exactly, however
+                        // the list scrolls or the row's contents change.
+                        .on_move({
+                            let id = idea.id.clone();
+                            move |_| Message::CardHovered(id.clone())
+                        })
+                        .on_exit(Message::CardLeft(idea.id.clone())),
                     );
                 }
 
@@ -2309,6 +2395,30 @@ fn page_background(
     }
 }
 
+/// Eases a value towards 1 with a gentle overshoot that settles back, giving
+/// the come-in the feel of a spring.
+fn approach(value: f32, dt: f32) -> f32 {
+    const RATE: f32 = 14.0;
+    const OVERSHOOT: f32 = 1.12;
+
+    let target = if value < 0.92 { OVERSHOOT } else { 1.0 };
+    let next = value + (target - value) * (dt * RATE).clamp(0.0, 1.0);
+
+    if next < 1.0 && (1.0 - next).abs() < 0.004 {
+        1.0
+    } else {
+        next.min(1.0)
+    }
+}
+
+/// Eases a value back towards 0 at the same pace, so leaving mirrors arriving.
+fn decay(value: f32, dt: f32) -> f32 {
+    const RATE: f32 = 14.0;
+    let next = value - value * (dt * RATE).clamp(0.0, 1.0);
+
+    if next < 0.004 { 0.0 } else { next }
+}
+
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
@@ -2320,24 +2430,30 @@ fn ease_out(t: f32) -> f32 {
 /// and only the hovered or freshly added row lifts.
 fn idea_row(
     skin: theme::Skin,
-    hovered: bool,
+    hover: f32,
     highlight: f32,
 ) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        background: if hovered || highlight > 0.01 {
-            Some(Background::Color(theme::fade(
-                skin.accent,
-                0.06 + 0.1 * highlight,
-            )))
-        } else {
-            None
-        },
-        text_color: Some(skin.text),
-        border: Border {
-            radius: 10.0.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
+    move |_theme| {
+        let lit = (hover * 0.09).max(highlight * 0.14);
+
+        container::Style {
+            background: if lit > 0.001 {
+                Some(Background::Color(theme::fade(skin.accent, lit)))
+            } else {
+                None
+            },
+            text_color: Some(skin.text),
+            border: Border {
+                radius: 10.0.into(),
+                ..Border::default()
+            },
+            shadow: iced::Shadow {
+                color: theme::fade(skin.shadow, hover),
+                offset: iced::Vector::new(0.0, 2.0 + 2.0 * hover),
+                blur_radius: 10.0 * hover,
+            },
+            ..container::Style::default()
+        }
     }
 }
 
@@ -2418,13 +2534,30 @@ fn subscription(state: &AppState) -> Subscription<Message> {
         }
     };
 
+    // A hover in flight needs frequent frames; once it settles the tick goes
+    // away again, so an idle window still costs nothing.
+    let animating = state
+        .hover_fade
+        .values()
+        .any(|value| *value > 0.002 && *value < 0.998);
+
+    let frames = if animating {
+        Subscription::batch([
+            window::frames().map(Message::Tick),
+            iced::time::every(std::time::Duration::from_millis(16))
+                .map(|_| Message::Tick(iced::time::Instant::now())),
+        ])
+    } else {
+        window::frames().map(Message::Tick)
+    };
+
     Subscription::batch([
         iced::event::listen_with(keyboard_message),
         hotkey::listen(state.settings.values.hotkeys.clone()).map(Message::Hotkey),
         tray::listen().map(Message::TrayAction),
         activations,
         window::close_requests().map(Message::CloseRequested),
-        window::frames().map(Message::Tick),
+        frames,
     ])
 }
 
