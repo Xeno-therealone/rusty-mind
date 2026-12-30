@@ -60,16 +60,22 @@ pub enum AppTheme {
     Graphite,
     /// The app's original cool grey-blue.
     TokyoNight,
+    /// Deep green with a jade accent.
+    Emerald,
+    /// Near-black plum with a crimson accent.
+    Ruby,
 }
 
 impl AppTheme {
-    pub const ALL: [AppTheme; 6] = [
+    pub const ALL: [AppTheme; 8] = [
         AppTheme::Ember,
         AppTheme::Parchment,
         AppTheme::Harbor,
         AppTheme::Dusk,
         AppTheme::Graphite,
         AppTheme::TokyoNight,
+        AppTheme::Emerald,
+        AppTheme::Ruby,
     ];
 
     pub fn label(self) -> &'static str {
@@ -80,6 +86,8 @@ impl AppTheme {
             AppTheme::Dusk => "Dusk",
             AppTheme::Graphite => "Graphite",
             AppTheme::TokyoNight => "Tokyo Night",
+            AppTheme::Emerald => "Emerald",
+            AppTheme::Ruby => "Ruby",
         }
     }
 
@@ -152,6 +160,40 @@ impl AppTheme {
                 danger: rgb(0xe0, 0x67, 0x7a),
                 success: rgb(0x6f, 0xc0, 0x9a),
                 shadow: rgba(0, 0, 0, 0.4),
+            },
+            AppTheme::Emerald => Skin {
+                bg: rgb(0x08, 0x14, 0x10),
+                surface: rgb(0x0f, 0x1e, 0x18),
+                raised: rgb(0x16, 0x2b, 0x22),
+                border: rgb(0x1f, 0x3b, 0x2f),
+                border_strong: rgb(0x2f, 0x57, 0x45),
+                text: rgb(0xcf, 0xe8, 0xda),
+                text_strong: rgb(0xee, 0xf9, 0xf2),
+                muted: rgb(0x82, 0xa2, 0x93),
+                faint: rgb(0x5f, 0x7d, 0x6e),
+                accent: rgb(0x2f, 0xc6, 0x7e),
+                on_accent: rgb(0x04, 0x14, 0x0d),
+                accent_soft: rgb(0x14, 0x33, 0x26),
+                danger: rgb(0xe0, 0x6b, 0x61),
+                success: rgb(0x6f, 0xd8, 0x9c),
+                shadow: rgba(0, 0, 0, 0.42),
+            },
+            AppTheme::Ruby => Skin {
+                bg: rgb(0x15, 0x08, 0x0b),
+                surface: rgb(0x1f, 0x0e, 0x13),
+                raised: rgb(0x2b, 0x14, 0x1b),
+                border: rgb(0x3b, 0x1d, 0x26),
+                border_strong: rgb(0x57, 0x2c, 0x39),
+                text: rgb(0xea, 0xd2, 0xd8),
+                text_strong: rgb(0xfa, 0xef, 0xf2),
+                muted: rgb(0xa8, 0x84, 0x8e),
+                faint: rgb(0x7d, 0x5d, 0x67),
+                accent: rgb(0xf0, 0x4a, 0x5e),
+                on_accent: rgb(0x1a, 0x05, 0x09),
+                accent_soft: rgb(0x3a, 0x16, 0x1e),
+                danger: rgb(0xf2, 0x5d, 0x4c),
+                success: rgb(0x7c, 0xc4, 0x8a),
+                shadow: rgba(0, 0, 0, 0.45),
             },
             AppTheme::TokyoNight => Skin {
                 bg: rgb(0x1a, 0x1b, 0x26),
